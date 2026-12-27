@@ -45,10 +45,31 @@ rb_dist_mass <- function(total) {
   counts
 }
 
-# Normalize a count vector to a statistic, optionally using a shared total
-# (common_norm) across groups.
-.rb_hist_stat <- function(counts, widths, stat, total = NULL) {
+# Normalize counts on either a 1-D or 2-D grid. Compute the total on the
+# original bin masses, before accumulating along each axis.
+.rb_hist_stat <- function(
+  counts,
+  widths,
+  stat,
+  total = NULL,
+  cumulative = FALSE
+) {
   tot <- total %||% sum(counts)
+  if (cumulative) {
+    # Integrating a density cancels the bin width (or cell area).
+    stat <- switch(stat, density = "probability", frequency = "count", stat)
+    if (is.matrix(counts)) {
+      # Assign in place so even a single row or column retains its dimension.
+      for (j in seq_len(ncol(counts))) {
+        counts[, j] <- cumsum(counts[, j])
+      }
+      for (i in seq_len(nrow(counts))) {
+        counts[i, ] <- cumsum(counts[i, ])
+      }
+    } else {
+      counts <- cumsum(counts)
+    }
+  }
   if (stat %in% c("density", "probability", "proportion", "percent")) {
     rb_dist_mass(tot)
   }
@@ -233,11 +254,8 @@ histplot <- function(
       gx <- work$.val[sel]
       gw <- if (!is.null(wts)) work$.w[sel] else NULL
       cnt <- .rb_bin_counts(gx, edges, gw)
-      if (cumulative) {
-        cnt <- cumsum(cnt)
-      }
-      total <- if (common_norm) grand_total else sum(cnt)
-      yval <- .rb_hist_stat(cnt, diff(edges), stat, total = total)
+      total <- if (common_norm) grand_total else NULL
+      yval <- .rb_hist_stat(cnt, diff(edges), stat, total, cumulative)
       row <- data.frame(
         group = combos$.group[i],
         xmid = mids,
@@ -676,26 +694,7 @@ rb_histplot_bivariate <- function(
 # Histogram estimator (density/frequency divide by cell area; the cumulative
 # form accumulates counts along both axes).
 rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
-  total <- sum(counts)
-  if (stat %in% c("density", "probability", "proportion", "percent")) {
-    rb_dist_mass(total)
-  }
-  z <- switch(
-    stat,
-    count = counts,
-    frequency = counts / area,
-    density = counts / (total * area),
-    probability = ,
-    proportion = counts / total,
-    percent = counts / total * 100,
-    stop(sprintf("Unknown stat '%s'", stat))
-  )
-  if (cumulative) {
-    base <- if (stat %in% c("density", "frequency")) z * area else z
-    z <- apply(apply(base, 2, cumsum), 1, cumsum)
-    z <- t(z)
-  }
-  z
+  .rb_hist_stat(counts, area, stat, cumulative = cumulative)
 }
 
 #' Plot a univariate or bivariate kernel density estimate
