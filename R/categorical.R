@@ -136,35 +136,14 @@ rb_cat_finish <- function(p, setup, legend = "auto") {
 #   .self <- sys.function()
 # See `+.reaborn_plot()`, which consumes the hook.
 rb_cat_plot <- function(p, plotter, args, call, aggregate = FALSE) {
-  p <- reaborn_plot(p, call = call)
-  reserved <- c(names(p$data), ".cat", ".val", ".hue")
-  attr(p, "rb_refacet") <- function(facet, vars) {
-    # Removing all panel keys restores the original draw, including its CI.
-    if (!length(vars)) {
-      return(list(plot = p, facet = facet))
-    }
-    prepared <- rb_prepare_facets(facet, vars, args$data, reserved, aggregate)
-    if (!is.null(prepared$index)) {
-      for (role in c("x", "y", "hue", "weights")) {
-        v <- args[[role]]
-        if (length(v) > 1L || (role == "weights" && is.numeric(v))) {
-          args[[role]] <- v[prepared$index]
-        }
-      }
-    }
-    args$data <- prepared$data
-    args$.facet_vars <- unique(c(args$.facet_vars, prepared$vars))
-    plot <- do.call(plotter, args)
-    if (!is.null(args$weights) && !nrow(plot$data)) {
-      plot <- plot +
-        ggplot2::geom_blank(
-          data = unique(args$data[args$.facet_vars]),
-          inherit.aes = FALSE
-        )
-    }
-    list(plot = plot, facet = prepared$facet)
-  }
-  p
+  rb_panel_plot(
+    p,
+    plotter,
+    args,
+    call,
+    aggregate,
+    reserved = c(".cat", ".val", ".hue")
+  )
 }
 
 # Box line color for linecolor="auto" (a mid-dark gray, matching seaborn).

@@ -227,6 +227,8 @@ lineplot <- function(
   .facet_vars = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   rb_check_weighted(weights, estimator, errorbar, n_boot, units)
   v <- rb_assign_variables(
     data,
@@ -316,7 +318,8 @@ lineplot <- function(
       errorbar = errorbar,
       n_boot = n_boot,
       seed = seed,
-      weights = vd[["weights"]]
+      weights = vd[["weights"]],
+      facet_vars = facet_vars
     )
     if (horizontal) xcol <- "estimate" else ycol <- "estimate"
   } else {
@@ -325,7 +328,7 @@ lineplot <- function(
 
   line_grp <- c(grp_cols, if (has_units) ".units")
   plotdf$.grp <- if (length(line_grp)) {
-    rb_group_key(plotdf[line_grp])
+    rb_group_key(plotdf[line_grp], include_na = facet_vars)
   } else {
     factor(rep(1, nrow(plotdf)))
   }
@@ -448,7 +451,15 @@ lineplot <- function(
     legend_data = list(x = plotdf[[xcol]], y = plotdf[[ycol]]),
     any_legend = any(hue_m$mapped, size_m$mapped, style_m$mapped)
   )
-  reaborn_plot(p, call = match.call())
+  rb_panel_plot(
+    p,
+    .self,
+    .args,
+    match.call(),
+    aggregate,
+    reserved = c(".x", ".y", ".hue", ".size", ".style", ".units", ".grp"),
+    roles = c("x", "y", "hue", "size", "style", "units", "weights")
+  )
 }
 
 # seaborn line size range = [.5, 2] * lines.linewidth (points). Returned in

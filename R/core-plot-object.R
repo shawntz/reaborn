@@ -167,6 +167,51 @@ rb_facet_layers <- function(data, params) {
   })
 }
 
+# Re-run a plotter with the panel keys it uses for figure-level grouping.
+# For grid margins, expand observation vectors with the same row index as data.
+rb_panel_plot <- function(
+  p,
+  plotter,
+  args,
+  call,
+  aggregate,
+  reserved,
+  roles = c("x", "y", "hue", "weights")
+) {
+  p <- reaborn_plot(p, call = call)
+  reserved <- c(names(p$data), reserved)
+  attr(p, "rb_refacet") <- function(facet, vars) {
+    # Removing all panel keys restores the original draw, including its CI.
+    if (!length(vars)) {
+      return(list(plot = p, facet = facet))
+    }
+    prepared <- rb_prepare_facets(facet, vars, args$data, reserved, aggregate)
+    if (!all(prepared$vars %in% names(prepared$data))) {
+      stop("Cannot evaluate facet on the original observations.", call. = FALSE)
+    }
+    if (!is.null(prepared$index)) {
+      for (role in roles) {
+        v <- args[[role]]
+        if (length(v) > 1L || (role == "weights" && is.numeric(v))) {
+          args[[role]] <- v[prepared$index]
+        }
+      }
+    }
+    args$data <- prepared$data
+    args$.facet_vars <- unique(c(args$.facet_vars, prepared$vars))
+    plot <- do.call(plotter, args)
+    if (!is.null(args$weights) && !nrow(plot$data)) {
+      plot <- plot +
+        ggplot2::geom_blank(
+          data = unique(args$data[args$.facet_vars]),
+          inherit.aes = FALSE
+        )
+    }
+    list(plot = plot, facet = prepared$facet)
+  }
+  p
+}
+
 #' Add to a reaborn plot, preserving its class
 #'
 #' Ensures `reaborn_plot + <ggplot component>` stays a `reaborn_plot` so the
