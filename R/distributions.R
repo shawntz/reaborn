@@ -753,7 +753,18 @@ kdeplot <- function(
   .args <- c(as.list(environment()), list(...))
   .self <- sys.function()
   bivariate <- !is.null(x) && !is.null(y)
+  if (!is.null(weights) && !identical(multiple, "layer")) {
+    stop("Weighted KDE requires `multiple = \"layer\"`.", call. = FALSE)
+  }
   if (bivariate) {
+    if (
+      !is.null(weights) && (cumulative || !is.null(clip) || length(.facet_vars))
+    ) {
+      stop(
+        "Weighted bivariate KDE does not support cumulative, clip or facets.",
+        call. = FALSE
+      )
+    }
     if (!is.null(hue)) {
       rb_warn_bivariate_hue("densities")
     }
@@ -761,9 +772,8 @@ kdeplot <- function(
       data,
       x,
       y,
-      hue,
-      palette,
-      hue_order,
+      weights,
+      bw_method,
       color,
       fill,
       levels,
@@ -778,8 +788,8 @@ kdeplot <- function(
 
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
 
@@ -797,7 +807,8 @@ kdeplot <- function(
     )
   }
 
-  total <- length(vals)
+  wts <- vd[["weights"]]
+  total <- if (is.null(wts)) length(vals) else rb_dist_mass(sum(wts))
   shared_clip <- clip
   facet_vars <- intersect(.facet_vars %||% character(0), names(mb$base))
   work <- data.frame(.val = vals, .group = groups, stringsAsFactors = FALSE)
@@ -813,8 +824,10 @@ kdeplot <- function(
       for (fv in facet_vars) {
         sel <- sel & as.character(work[[fv]]) == as.character(combos[i, fv])
       }
-      gx <- work$.val[sel]
-      if (sum(!is.na(gx)) < 2) {
+      idx <- which(sel)
+      gx <- work$.val[idx]
+      gw <- wts[idx]
+      if (!length(idx) || (is.null(gw) && length(idx) < 2)) {
         return(NULL)
       }
       est <- rb_gaussian_kde(
@@ -824,10 +837,12 @@ kdeplot <- function(
         gridsize,
         cut,
         shared_clip,
+        weights = gw,
         cumulative = cumulative
       )
-      if (common_norm && !cumulative) {
-        est$y <- est$y * length(gx) / total
+      if (common_norm) {
+        mass <- if (is.null(gw)) length(gx) else sum(gw)
+        est$y <- est$y * (mass / total)
       }
       row <- data.frame(
         group = combos$.group[i],
@@ -908,6 +923,7 @@ kdeplot <- function(
   p <- p +
     ggplot2::geom_line(
       aes_line,
+      orientation = if (horizontal && !is.null(wts)) "y" else NA,
       linewidth = rb_line_default_width(),
       show.legend = hue_present && !do_fill,
       ...
@@ -989,9 +1005,8 @@ rb_kdeplot_bivariate <- function(
   data,
   x,
   y,
-  hue,
-  palette,
-  hue_order,
+  weights,
+  bw_method,
   color,
   fill,
   levels,
@@ -1003,10 +1018,18 @@ rb_kdeplot_bivariate <- function(
   cmap = NULL,
   ...
 ) {
-  v <- rb_assign_variables(data, x = x, y = y, hue = hue)
-  mb <- rb_make_base(data, v, c("x", "y", "hue"))
+  v <- rb_assign_variables(data, x = x, y = y)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
-  dens <- rb_gaussian_kde_2d(vd[["x"]], vd[["y"]], bw_adjust, gridsize, cut)
+  dens <- rb_gaussian_kde_2d(
+    vd[["x"]],
+    vd[["y"]],
+    bw_adjust,
+    gridsize,
+    cut,
+    weights = vd[["weights"]],
+    bw_method = bw_method
+  )
   lev <- rb_iso_proportion_levels(
     dens$z,
     if (length(levels) == 1) levels else levels,
@@ -1068,29 +1091,38 @@ rb_kdeplot_bivariate <- function(
 }
 
 # 2-D Gaussian KDE matching scipy.stats.gaussian_kde (full covariance).
-rb_gaussian_kde_2d <- function(x, y, bw_adjust = 1, gridsize = 100, cut = 3) {
+rb_gaussian_kde_2d <- function(
+  x,
+  y,
+  bw_adjust = 1,
+  gridsize = 100,
+  cut = 3,
+  weights = NULL,
+  bw_method = "scott"
+) {
   ok <- !is.na(x) & !is.na(y)
+  if (!is.null(weights)) {
+    ok <- ok & !is.na(weights)
+    weights <- weights[ok]
+  }
   x <- x[ok]
   y <- y[ok]
-  n <- length(x)
-  d <- 2
-  factor <- n^(-1 / (d + 4)) * bw_adjust
-  cov <- stats::cov(cbind(x, y)) # ddof = 1
-  H <- factor^2 * cov
+  fit <- rb_kde_fit(cbind(x, y), weights, bw_method, bw_adjust)
+  H <- fit$H
   Hinv <- solve(H)
   detH <- det(H)
   bwx <- sqrt(H[1, 1])
   bwy <- sqrt(H[2, 2])
   gx <- seq(min(x) - cut * bwx, max(x) + cut * bwx, length.out = gridsize)
   gy <- seq(min(y) - cut * bwy, max(y) + cut * bwy, length.out = gridsize)
-  norm <- 1 / (n * 2 * pi * sqrt(detH))
+  norm <- 1 / (2 * pi * sqrt(detH))
   z <- matrix(0, gridsize, gridsize)
   for (j in seq_len(gridsize)) {
     for (k in seq_len(gridsize)) {
       ddx <- gx[j] - x
       ddy <- gy[k] - y
       m <- Hinv[1, 1] * ddx^2 + 2 * Hinv[1, 2] * ddx * ddy + Hinv[2, 2] * ddy^2
-      z[j, k] <- norm * sum(exp(-0.5 * m))
+      z[j, k] <- norm * sum(fit$w * exp(-0.5 * m))
     }
   }
   list(x = gx, y = gy, z = z)
