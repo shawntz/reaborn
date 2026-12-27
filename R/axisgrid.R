@@ -16,6 +16,24 @@
   factor(as.character(values), levels = rb_categorical_order(values))
 }
 
+# Keep the same hue levels for points, fitted curves and bootstrap intervals.
+# lmplot expects column names, so resolve vector inputs to a shared frame first.
+.rb_grid_regplot <- function(data, x, y, hue, palette, color = NULL, ...) {
+  if (is.null(hue)) {
+    return(regplot(data = data, x = x, y = y, color = color, ...))
+  }
+  v <- rb_assign_variables(data, x = x, y = y, hue = hue)
+  model <- lmplot(
+    data = rb_drop_na(v$data, "hue"),
+    x = "x",
+    y = "y",
+    hue = "hue",
+    palette = palette,
+    ...
+  )
+  model + ggplot2::labs(x = v$names$x, y = v$names$y)
+}
+
 # Strip a marginal plot down to a clean density/histogram strip (no axis titles,
 # ticks, or background) aligned to the joint axes.
 .rb_marginal_theme <- function(axis = "x") {
@@ -93,8 +111,8 @@ jointplot <- function(
       ...
     ),
     kde = kdeplot(data = data, x = x, y = y, hue = hue, palette = palette, ...),
-    reg = regplot(data = data, x = x, y = y, color = color, ...),
-    hist = histplot(data = data, x = x, y = y, ...),
+    reg = .rb_grid_regplot(data, x, y, hue, palette, color, ...),
+    hist = histplot(data = data, x = x, y = y, hue = hue, ...),
     hex = scatterplot(data = data, x = x, y = y, legend = FALSE),
     scatterplot(data = data, x = x, y = y, hue = hue, legend = FALSE)
   )
@@ -213,7 +231,7 @@ pairplot <- function(
           )
         }
       } else if (kind == "reg") {
-        pl <- regplot(data = data, x = xj, y = yi)
+        pl <- .rb_grid_regplot(data, xj, yi, hue, palette)
       } else {
         pl <- scatterplot(
           data = data,
