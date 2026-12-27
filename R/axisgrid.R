@@ -2,6 +2,20 @@
 # compose several reaborn plots with patchwork, mirroring seaborn's JointGrid /
 # PairGrid figure-level layouts.
 
+# Fix categorical palette slots before children drop different incomplete
+# rows. Factor levels survive subsetting even if a whole group disappears.
+.rb_grid_hue <- function(data, hue) {
+  if (is.null(hue)) {
+    return(NULL)
+  }
+  v <- rb_assign_variables(data, hue = hue)
+  if (v$types$hue != "categorical") {
+    return(hue)
+  }
+  values <- v$data$hue
+  factor(as.character(values), levels = rb_categorical_order(values))
+}
+
 # Strip a marginal plot down to a clean density/histogram strip (no axis titles,
 # ticks, or background) aligned to the joint axes.
 .rb_marginal_theme <- function(axis = "x") {
@@ -66,6 +80,7 @@ jointplot <- function(
   if (!requireNamespace("patchwork", quietly = TRUE)) {
     stop("jointplot() requires the 'patchwork' package.")
   }
+  hue <- .rb_grid_hue(data, hue)
   main <- switch(
     kind,
     scatter = scatterplot(
@@ -87,10 +102,12 @@ jointplot <- function(
 
   marg_kind <- if (kind %in% c("kde")) "kde" else "hist"
   mfun <- if (marg_kind == "kde") kdeplot else histplot
+  hue_order <- list(...)[["hue_order"]]
   top <- mfun(
     data = data,
     x = x,
     hue = hue,
+    hue_order = hue_order,
     palette = palette,
     legend = FALSE
   ) +
@@ -99,6 +116,7 @@ jointplot <- function(
     data = data,
     y = y,
     hue = hue,
+    hue_order = hue_order,
     palette = palette,
     legend = FALSE
   ) +
@@ -165,6 +183,7 @@ pairplot <- function(
   if (is.null(vars)) {
     vars <- names(data)[vapply(data, is.numeric, logical(1))]
   }
+  hue <- .rb_grid_hue(data, hue)
   if (identical(diag_kind, "auto")) {
     diag_kind <- if (is.null(hue)) "hist" else "kde"
   }
