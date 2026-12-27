@@ -57,9 +57,15 @@ relplot(
 
   Column names/vectors for color, size, and marker-style semantics.
 
-- units, weights:
+- units:
 
-  Column names/vectors for the unit grouping and weights.
+  A column name or vector identifying separate lines. This bypasses
+  aggregation and cannot be combined with weights.
+
+- weights:
+
+  A numeric column name or vector for `kind = "line"`. Vectors must
+  match the rows before missing facets are removed.
 
 - row, col:
 
@@ -114,6 +120,22 @@ relplot(
 ## Value
 
 A `reaborn_plot`.
+
+## Observation weights
+
+Use `estimator = "mean"`, `units = NULL` and `errorbar = NULL`, `"ci"`
+or `list("ci", level)` with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+[`stats::weighted.mean()`](https://rdrr.io/r/stats/weighted.mean.html)
+on the paired values and weights. Zero-weight rows participate in
+sampling. Percentiles exclude draws with zero total weight. If none
+remain there is no interval. A fixed `seed` repeats the draws in R.
+Python uses a different random number generator.
 
 ## Examples
 

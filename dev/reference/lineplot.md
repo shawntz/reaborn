@@ -54,9 +54,15 @@ lineplot(
 
   Column names/vectors for color, size, and marker-style semantics.
 
-- units, weights:
+- units:
 
-  Column names/vectors for the unit grouping and weights.
+  A column name or vector identifying separate lines. This bypasses
+  aggregation and cannot be combined with weights.
+
+- weights:
+
+  A numeric column name or a numeric vector with one weight per original
+  observation. See Observation weights below.
 
 - palette, hue_order, hue_norm:
 
@@ -88,9 +94,14 @@ lineplot(
 
   Bootstrap settings for `errorbar = "ci"`.
 
-- orient, sort, err_style, err_kws:
+- orient:
 
-  See seaborn.
+  With weights, `"x"` estimates y at each x and `"y"` estimates x at
+  each y. Unweighted calls group by x.
+
+- sort, err_style, err_kws:
+
+  Sorting, interval style and style options.
 
 - legend:
 
@@ -110,12 +121,32 @@ lineplot(
 
 A `reaborn_plot`.
 
+## Observation weights
+
+Use `estimator = "mean"`, `units = NULL` and `errorbar = NULL`, `"ci"`
+or `list("ci", level)` with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+[`stats::weighted.mean()`](https://rdrr.io/r/stats/weighted.mean.html)
+on the paired values and weights. Zero-weight rows participate in
+sampling. Percentiles exclude draws with zero total weight. If none
+remain there is no interval. A fixed `seed` repeats the draws in R.
+Python uses a different random number generator.
+
 ## Examples
 
 ``` r
 fmri <- load_dataset("fmri")
 # Aggregated mean with a 95% bootstrap CI band across repeated observations
 lineplot(data = fmri, x = "timepoint", y = "signal", hue = "event")
+
+tips <- load_dataset("tips")
+lineplot(tips, "size", "tip", weights = tips$total_bill,
+         errorbar = list("ci", 90), n_boot = 200, seed = 42)
 
 # Add a style semantic to distinguish brain regions
 lineplot(
