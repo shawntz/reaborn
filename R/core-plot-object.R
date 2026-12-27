@@ -187,20 +187,21 @@ rb_facet_layers <- function(data, params) {
 "+.reaborn_plot" <- function(e1, e2) {
   refacet <- attr(e1, "rb_refacet")
   if (!is.null(refacet) && inherits(e2, "Facet")) {
-    vars <- rb_facet_vars(e2)
-    if (length(vars)) {
-      result <- refacet(e2, vars)
-      rebuilt <- result$plot
-      # The rebuild carries a fresh hook; drop it so replaying components and
-      # applying the user's facet compose as ordinary ggplot additions. Keep the
-      # original seaborn-style call rather than the do.call() the hook used.
-      attr(rebuilt, "rb_refacet") <- NULL
-      attr(rebuilt, "reaborn_call") <- attr(e1, "reaborn_call")
-      for (comp in attr(e1, "rb_pending") %||% list()) {
-        rebuilt <- rebuilt + comp
-      }
-      return(rebuilt + result$facet)
+    result <- refacet(e2, rb_facet_vars(e2))
+    rebuilt <- result$plot
+    # Replay additions once, skipping all superseded facets. Disable the
+    # hook during replay so adding the prepared facet cannot recurse.
+    attr(rebuilt, "rb_refacet") <- NULL
+    pending <- attr(e1, "rb_pending")
+    for (comp in pending) {
+      rebuilt <- rebuilt + comp
     }
+    res <- rebuilt + result$facet
+    # A later replacement needs the original rows, not the previous groups.
+    attr(res, "rb_refacet") <- refacet
+    attr(res, "rb_pending") <- pending
+    attr(res, "reaborn_call") <- attr(e1, "reaborn_call")
+    return(res)
   }
   res <- NextMethod()
   if (inherits(res, "ggplot") && !inherits(res, "reaborn_plot")) {
