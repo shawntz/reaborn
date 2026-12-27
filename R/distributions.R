@@ -3,10 +3,12 @@
 # computed in R via the exact scipy/numpy ports in core-density.R, then drawn
 # with geoms, so reaborn does not inherit ggplot2's different binning/bandwidth.
 
-# Weighted bin counts for one group on fixed edges.
+# Weighted bin counts for one group on fixed edges. Underflow and overflow
+# indices fall outside the factor levels, so tapply drops those rows. Only
+# the last bin includes its right endpoint, in both one and two dimensions.
 .rb_bin_counts <- function(x, edges, weights = NULL) {
   w <- weights %||% rep(1, length(x))
-  idx <- findInterval(x, edges, rightmost.closed = TRUE, all.inside = TRUE)
+  idx <- findInterval(x, edges, rightmost.closed = TRUE)
   counts <- numeric(length(edges) - 1)
   tab <- tapply(w, factor(idx, levels = seq_along(counts)), sum)
   counts[!is.na(tab)] <- tab[!is.na(tab)]
@@ -19,8 +21,8 @@
   w <- weights %||% rep(1, length(x))
   nx <- length(x_edges) - 1
   ny <- length(y_edges) - 1
-  ix <- findInterval(x, x_edges, rightmost.closed = TRUE, all.inside = TRUE)
-  iy <- findInterval(y, y_edges, rightmost.closed = TRUE, all.inside = TRUE)
+  ix <- findInterval(x, x_edges, rightmost.closed = TRUE)
+  iy <- findInterval(y, y_edges, rightmost.closed = TRUE)
   fx <- factor(ix, levels = seq_len(nx))
   fy <- factor(iy, levels = seq_len(ny))
   tab <- tapply(w, list(fx, fy), sum)
@@ -192,7 +194,8 @@ histplot <- function(
   edges <- rb_hist_bins(vals, bins, binrange, binwidth, discrete)
   widths <- diff(edges) * shrink
   mids <- edges[-length(edges)] + diff(edges) / 2
-  grand_total <- sum(!is.na(vals))
+  in_range <- vals >= edges[1L] & vals <= edges[length(edges)]
+  grand_total <- sum(in_range)
 
   # Per-group statistic, split by hue level and (for displot) facet combination.
   work <- data.frame(.val = vals, .group = groups, stringsAsFactors = FALSE)
