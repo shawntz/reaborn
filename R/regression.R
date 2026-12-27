@@ -314,12 +314,11 @@ lmplot <- function(
     df
   }
 
-  p <- ggplot2::ggplot(base, ggplot2::aes(x = .data[[x]], y = .data[[y]]))
-
   hue_present <- !is.null(hue)
   if (hue_present) {
     lv <- rb_categorical_order(base[[hue]], hue_order)
     base[[hue]] <- factor(as.character(base[[hue]]), levels = lv)
+    base <- rb_drop_na(base, hue)
     colors <- stats::setNames(rb_categorical_colors(length(lv), palette), lv)
     groups <- lv
   } else {
@@ -330,10 +329,63 @@ lmplot <- function(
     groups <- "_all"
   }
 
-  # Draw scatter + fit per hue group (so colors and fits separate).
+  # Resolve facet levels once for the points, models and legend proxy.
+  # A row outside the requested levels has no panel to contribute to.
+  p <- ggplot2::ggplot(base, ggplot2::aes(x = .data[[x]], y = .data[[y]]))
+  facets <- unique(c(row, col))
+  if (length(facets)) {
+    p <- rb_facet(p, base, row, col, col_wrap, row_order, col_order)
+    base <- rb_drop_na(p$data, facets)
+    p$data <- base
+  }
+
+  # A user facet may itself be named grid, yhat, lo or hi.
+  fit_cols <- make.unique(c(facets, "grid", "yhat", "lo", "hi"))
+  fit_cols <- fit_cols[length(facets) + 1:4]
+  fit_panel <- function(panel) {
+    # Two distinct x values suffice for a straight line without a band.
+    two_point_line <- nrow(panel) == 2L &&
+      order == 1 &&
+      is.null(ci) &&
+      !logistic &&
+      !lowess &&
+      !robust &&
+      !logx &&
+      !anyDuplicated(panel[[x]])
+    if (!two_point_line && nrow(panel) <= order + 1) {
+      return(NULL)
+    }
+    grid <- seq(min(panel[[x]]), max(panel[[x]]), length.out = 100)
+    args <- list(
+      x = panel[[x]],
+      y = panel[[y]],
+      grid = grid,
+      order = order,
+      logistic = logistic,
+      lowess = lowess,
+      robust = robust,
+      logx = logx
+    )
+    fit <- data.frame(grid = grid, yhat = do.call(.rb_reg_fit, args))
+    if (!is.null(ci)) {
+      band <- do.call(
+        .rb_reg_band,
+        c(args, list(ci = ci, n_boot = n_boot, seed = seed))
+      )
+      fit$lo <- band$lo
+      fit$hi <- band$hi
+    }
+    names(fit) <- fit_cols[seq_along(fit)]
+    for (fv in facets) {
+      fit[[fv]] <- panel[[fv]][1L]
+    }
+    fit
+  }
+
+  # Keep one set of layers per hue but fit each panel independently.
   for (g in groups) {
     sub <- if (hue_present) {
-      base[as.character(base[[hue]]) == g, , drop = FALSE]
+      base[base[[hue]] == g, , drop = FALSE]
     } else {
       base
     }
@@ -349,40 +401,25 @@ lmplot <- function(
           size = rb_area_to_size(36)
         )
     }
-    if (fit_reg && nrow(sub) > order + 1) {
-      grid <- seq(min(sub[[x]]), max(sub[[x]]), length.out = 100)
-      yhat <- .rb_reg_fit(
-        sub[[x]],
-        sub[[y]],
-        grid,
-        order = order,
-        logistic = logistic,
-        lowess = lowess,
-        robust = robust,
-        logx = logx
-      )
-      band <- .rb_reg_band(
-        sub[[x]],
-        sub[[y]],
-        grid,
-        ci,
-        n_boot,
-        seed,
-        order = order,
-        logistic = logistic,
-        lowess = lowess,
-        robust = robust,
-        logx = logx
-      )
-      if (!is.null(band)) {
+    if (fit_reg) {
+      cells <- if (length(facets)) {
+        split(sub, rb_group_key(sub[facets]))
+      } else {
+        list(sub)
+      }
+      fit <- do.call(rbind, lapply(cells, fit_panel))
+      if (is.null(fit)) {
+        next
+      }
+      if (!is.null(ci)) {
         p <- p +
           ggplot2::geom_ribbon(
-            data = band,
+            data = fit,
             inherit.aes = FALSE,
             mapping = ggplot2::aes(
-              x = .data$grid,
-              ymin = .data$lo,
-              ymax = .data$hi
+              x = .data[[fit_cols[1]]],
+              ymin = .data[[fit_cols[3]]],
+              ymax = .data[[fit_cols[4]]]
             ),
             fill = gcol,
             alpha = 0.15
@@ -390,8 +427,11 @@ lmplot <- function(
       }
       p <- p +
         ggplot2::geom_line(
-          data = data.frame(grid = grid, yhat = yhat),
-          mapping = ggplot2::aes(x = .data$grid, y = .data$yhat),
+          data = fit,
+          mapping = ggplot2::aes(
+            x = .data[[fit_cols[1]]],
+            y = .data[[fit_cols[2]]]
+          ),
           inherit.aes = FALSE,
           colour = gcol,
           linewidth = rb_line_default_width()
@@ -418,7 +458,6 @@ lmplot <- function(
       )
   }
 
-  p <- rb_facet(p, base, row, col, col_wrap, row_order, col_order)
   p <- p +
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
