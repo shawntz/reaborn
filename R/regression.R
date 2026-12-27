@@ -343,7 +343,16 @@ lmplot <- function(
   fit_cols <- make.unique(c(facets, "grid", "yhat", "lo", "hi"))
   fit_cols <- fit_cols[length(facets) + 1:4]
   fit_panel <- function(panel) {
-    if (nrow(panel) <= order + 1) {
+    # Two distinct x values suffice for a straight line without a band.
+    two_point_line <- nrow(panel) == 2L &&
+      order == 1 &&
+      is.null(ci) &&
+      !logistic &&
+      !lowess &&
+      !robust &&
+      !logx &&
+      !anyDuplicated(panel[[x]])
+    if (!two_point_line && nrow(panel) <= order + 1) {
       return(NULL)
     }
     grid <- seq(min(panel[[x]]), max(panel[[x]]), length.out = 100)

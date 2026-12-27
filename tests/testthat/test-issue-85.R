@@ -85,3 +85,20 @@ test_that("lmplot fits and bootstraps panel by hue cells independently", {
     }
   }
 })
+
+test_that("two distinct observations still define a linear fit in one panel", {
+  d <- data.frame(
+    x = c(1, 4, 5, 1:4),
+    y = c(3, 9, 2, 6:9),
+    panel = rep(c("two", "one", "many"), c(2, 1, 4))
+  )
+  b <- ggplot2::ggplot_build(lmplot(d, "x", "y", col = "panel", ci = NULL))
+  z <- b$data[[2]]
+  key <- b$layout$layout$panel[z$PANEL]
+  expect_equal(sum(key == "one"), 0)
+  expect_equal(sum(key == "two"), 100)
+  two <- z[key == "two", ]
+  expect_equal(range(two$x), c(1, 4))
+  expect_equal(two$y, 2 * two$x + 1)
+  expect_equal(z$y[key == "many"], z$x[key == "many"] + 5)
+})
