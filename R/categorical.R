@@ -139,6 +139,10 @@ rb_cat_plot <- function(p, plotter, args, call, aggregate = FALSE) {
   p <- reaborn_plot(p, call = call)
   reserved <- c(names(p$data), ".cat", ".val", ".hue")
   attr(p, "rb_refacet") <- function(facet, vars) {
+    # Removing all panel keys restores the original draw, including its CI.
+    if (!length(vars)) {
+      return(list(plot = p, facet = facet))
+    }
     prepared <- rb_prepare_facets(facet, vars, args$data, reserved, aggregate)
     if (!is.null(prepared$index)) {
       for (role in c("x", "y", "hue", "weights")) {
