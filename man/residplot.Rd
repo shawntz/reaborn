@@ -39,6 +39,8 @@ A \code{reaborn_plot}.
 }
 \description{
 Port of \code{seaborn.residplot}. Returns a \link{reaborn_plot}.
+Manual ggplot2 facets recompute the residuals and optional smooth within
+each panel.
 }
 \examples{
 tips <- load_dataset("tips")

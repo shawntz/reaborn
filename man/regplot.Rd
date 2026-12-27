@@ -64,6 +64,11 @@ A \code{reaborn_plot}.
 Port of \code{seaborn.regplot}. The confidence band is a bootstrap interval, like
 seaborn. Returns a \link{reaborn_plot}.
 }
+\details{
+Adding \code{\link[ggplot2:facet_wrap]{ggplot2::facet_wrap()}} or \code{\link[ggplot2:facet_grid]{ggplot2::facet_grid()}} to this plot
+fits the model and confidence band separately on each panel's observations.
+Supply the facet variables in the original data frame.
+}
 \examples{
 tips <- load_dataset("tips")
 regplot(data = tips, x = "total_bill", y = "tip")

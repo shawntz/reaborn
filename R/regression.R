@@ -70,6 +70,10 @@
 #' Port of `seaborn.regplot`. The confidence band is a bootstrap interval, like
 #' seaborn. Returns a [reaborn_plot].
 #'
+#' Adding [ggplot2::facet_wrap()] or [ggplot2::facet_grid()] to this plot
+#' fits the model and confidence band separately on each panel's observations.
+#' Supply the facet variables in the original data frame.
+#'
 #' @param data A data frame.
 #' @param x,y Variables.
 #' @param order Polynomial order for the fit (default 1, linear).
@@ -199,6 +203,8 @@ regplot <- function(
 #' Plot the residuals of a linear regression
 #'
 #' Port of `seaborn.residplot`. Returns a [reaborn_plot].
+#' Manual ggplot2 facets recompute the residuals and optional smooth within
+#' each panel.
 #'
 #' @inheritParams regplot
 #' @param lowess Add a lowess smooth of the residuals.

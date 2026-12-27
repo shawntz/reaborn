@@ -64,7 +64,9 @@ horizontal histogram).}
 
 \item{shrink}{Shrink bar widths by this factor.}
 
-\item{kde}{Overlay a KDE curve.}
+\item{kde}{Overlay a KDE curve. When adding a manual ggplot2 facet,
+each panel uses its own observations for the bars and curve. Bin edges
+remain shared across panels.}
 
 \item{kde_kws}{Arguments for the KDE (e.g. \code{bw_adjust}).}
 

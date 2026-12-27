@@ -69,7 +69,9 @@
 #' @param element `"bars"` or `"step"`.
 #' @param fill Whether to fill the bars.
 #' @param shrink Shrink bar widths by this factor.
-#' @param kde Overlay a KDE curve.
+#' @param kde Overlay a KDE curve. When adding a manual ggplot2 facet,
+#'   each panel uses its own observations for the bars and curve. Bin edges
+#'   remain shared across panels.
 #' @param kde_kws Arguments for the KDE (e.g. `bw_adjust`).
 #' @param thresh Bivariate-only. Cells with a value at or below `thresh` are left
 #'   transparent (default `0`, so empty cells are blank); `NULL` fills every cell.
@@ -687,6 +689,9 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 #' @param bw_method,bw_adjust Bandwidth controls (scipy-compatible).
 #' @param gridsize,cut,clip KDE grid controls.
 #' @param levels,thresh Bivariate contour levels and density threshold.
+#'   Manual ggplot2 facets are supported for univariate curves. Adding facets
+#'   to bivariate contours raises an error because the contour breaks depend
+#'   on the fitted surface.
 #' @return A `reaborn_plot`.
 #' @param log_scale Reserved for compatibility.
 #' @param .facet_vars Internal; facet columns forwarded by the figure-level dispatchers (catplot/displot/relplot). Not intended for direct use.
@@ -1094,6 +1099,7 @@ rb_iso_proportion_levels <- function(z, levels, thresh = 0.05) {
 #' Plot an empirical cumulative distribution function
 #'
 #' Port of `seaborn.ecdfplot`. Returns a [reaborn_plot].
+#' Manual ggplot2 facets recompute each curve within its panel.
 #'
 #' @inheritParams histplot
 #' @param stat `"proportion"`, `"count"`, or `"percent"`.
