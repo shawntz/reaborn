@@ -631,7 +631,10 @@ rb_facet_inputs <- function(
         call. = FALSE
       )
     }
-    inputs[[role]] <- v[keep]
+    retained <- v[keep]
+    # A row-aligned vector can become a single string after filtering.
+    # Keep it distinguishable from a column reference at assignment time.
+    inputs[[role]] <- if (rb_is_column_ref(retained)) I(retained) else retained
   }
   inputs
 }

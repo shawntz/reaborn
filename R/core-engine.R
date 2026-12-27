@@ -26,7 +26,7 @@ rb_make_base <- function(data, v, used_roles) {
 # referenced by string, otherwise inject an internal column into `base`.
 #' @keywords internal
 rb_role_col <- function(base, vd, ref, role, internal) {
-  if (is.character(ref) && length(ref) == 1L && ref %in% names(base)) {
+  if (rb_is_column_ref(ref) && ref %in% names(base)) {
     return(list(base = base, col = ref))
   }
   base[[internal]] <- vd[[role]]
