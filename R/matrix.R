@@ -320,6 +320,10 @@ clustermap <- function(
   }
   row_dendro <- if (!is.null(row_hc)) {
     seg <- ggdendro::dendro_data(row_hc)$segments
+    # heatmap() displays the first row at the top. Reflect both endpoints
+    # in the same coordinates before mapping the tree's leaf axis to y.
+    seg$x <- nrow(mat) + 1 - seg$x
+    seg$xend <- nrow(mat) + 1 - seg$xend
     ggplot2::ggplot(seg) +
       ggplot2::geom_segment(
         ggplot2::aes(
