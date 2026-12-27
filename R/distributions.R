@@ -243,7 +243,7 @@ histplot <- function(
   bars$group <- factor(bars$group, levels = levels)
 
   # Positioning for `multiple`.
-  bars <- rb_hist_position(bars, multiple)
+  bars <- rb_hist_position(bars, multiple, facet_vars)
 
   # Build the plot. For horizontal, swap x/y roles.
   alpha <- rb_hist_alpha(fill, hue_present, multiple, element, kde)
@@ -357,24 +357,21 @@ histplot <- function(
 }
 
 # Apply stacking / filling / dodging to the per-group bar frame.
-rb_hist_position <- function(bars, multiple) {
+rb_hist_position <- function(bars, multiple, facet_vars = character()) {
   bars$ymin <- 0
   bars$ymax <- bars$y
   if (multiple %in% c("stack", "fill")) {
-    split_by <- split(seq_len(nrow(bars)), bars$xmid)
-    for (idx in split_by) {
-      sub <- bars[idx, , drop = FALSE]
-      sub <- sub[order(sub$group), ]
-      cum <- cumsum(sub$y)
-      ymin <- c(0, cum[-length(cum)])
-      ymax <- cum
-      if (multiple == "fill") {
-        tot <- max(cum, 1e-9)
-        ymin <- ymin / tot
-        ymax <- ymax / tot
+    # A repeated bin midpoint in a different facet starts a new stack.
+    key <- rb_group_key(bars[c(facet_vars, "xmid")], include_na = facet_vars)
+    for (idx in split(seq_len(nrow(bars)), key)) {
+      idx <- idx[order(bars$group[idx])]
+      cum <- cumsum(bars$y[idx])
+      total <- cum[length(cum)]
+      if (multiple == "fill" && total > 0) {
+        cum <- cum / total
       }
-      bars$ymin[idx[order(bars$group[idx])]] <- ymin
-      bars$ymax[idx[order(bars$group[idx])]] <- ymax
+      bars$ymin[idx] <- c(0, cum[-length(cum)])
+      bars$ymax[idx] <- cum
     }
   } else if (multiple == "dodge") {
     split_by <- split(seq_len(nrow(bars)), bars$xmid)
