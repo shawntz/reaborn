@@ -152,6 +152,9 @@ violinplot <- function(
   polys <- list()
   inner_segs <- list()
   inner_pts <- list()
+  # Store the endpoint under a name distinct from every panel key, including
+  # a user column called "end" or the preferred internal name itself.
+  end_col <- make.unique(c(s$facet_vars, ".rb_end"))[length(s$facet_vars) + 1L]
   pi <- 0
   for (g in groups) {
     if (is.null(g$kde)) {
@@ -199,7 +202,10 @@ violinplot <- function(
       iqr <- q[3] - q[1]
       lo <- max(min(g$vals), q[1] - 1.5 * iqr)
       hi <- min(max(g$vals), q[3] + 1.5 * iqr)
-      af <- function(df) .rb_attach_facets(df, g)
+      af <- function(df) {
+        names(df)[names(df) == "end"] <- end_col
+        .rb_attach_facets(df, g)
+      }
       if (inner == "box") {
         inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
           pos = g$pos,
@@ -270,14 +276,14 @@ violinplot <- function(
       seg_aes <- if (vert) {
         ggplot2::aes(
           x = .data$pos,
-          xend = .data$end,
+          xend = .data[[end_col]],
           y = .data$ylo,
           yend = .data$yhi
         )
       } else {
         ggplot2::aes(
           y = .data$pos,
-          yend = .data$end,
+          yend = .data[[end_col]],
           x = .data$ylo,
           xend = .data$yhi
         )

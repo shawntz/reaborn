@@ -130,3 +130,34 @@ test_that("a group without variance cannot collapse a neighboring violin", {
   expect_true(all(seg$x < seg$xend))
   expect_error(violinplot(x = x, y = rep(1, 6), inner = "quart"), "distinct")
 })
+
+test_that("facet names cannot replace violin segment endpoints", {
+  d <- data.frame(group = "one", value = 1:8, end = rep(c(10, 20), each = 4))
+  panels <- transform(d, end = factor(end), .rb_end = factor(end))
+  for (horizontal in c(FALSE, TRUE)) {
+    x <- if (horizontal) "value" else "group"
+    y <- if (horizontal) "group" else "value"
+    axis <- if (horizontal) "y" else "x"
+    for (inside in c("box", "quart", "stick")) {
+      plots <- list(
+        violinplot(d, x, y, inner = inside) + ggplot2::facet_wrap(~end),
+        catplot(panels, x, y, kind = "violin", inner = inside, col = "end"),
+        catplot(panels, x, y, kind = "violin", inner = inside, col = ".rb_end")
+      )
+      for (p in plots) {
+        b <- ggplot2::ggplot_build(p)
+        seg <- violin_layer(b, "GeomSegment")
+        n <- switch(inside, box = 2L, quart = 3L, stick = 4L)
+        expect_equal(as.integer(table(seg$PANEL)), c(n, n))
+        start <- seg[[axis]]
+        finish <- seg[[paste0(axis, "end")]]
+        if (inside == "box") {
+          expect_equal(finish, rep(1, 2 * n))
+        } else {
+          expect_true(all(start < 1 & finish > 1))
+          expect_equal(finish, 2 - start)
+        }
+      }
+    }
+  }
+})
