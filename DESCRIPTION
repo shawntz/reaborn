@@ -1,7 +1,7 @@
 Package: reaborn
 Title: Statistical Data Visualization, the 'seaborn' Way
-Version: 1.0.2.9000
-Date: 2026-07-30
+Version: 2.0.0
+Date: 2026-12-27
 Authors@R:
     person(given = "Shawn", family = "Schwartz", role = c("aut", "cre"),
            email = "shawn.t.schwartz@gmail.com",
