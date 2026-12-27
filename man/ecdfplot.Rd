@@ -51,6 +51,7 @@ A \code{reaborn_plot}.
 }
 \description{
 Port of \code{seaborn.ecdfplot}. Returns a \link{reaborn_plot}.
+Manual ggplot2 facets recompute each curve within its panel.
 }
 \examples{
 penguins <- load_dataset("penguins")

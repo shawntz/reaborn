@@ -69,7 +69,9 @@
 #' @param element `"bars"` or `"step"`.
 #' @param fill Whether to fill the bars.
 #' @param shrink Shrink bar widths by this factor.
-#' @param kde Overlay a KDE curve.
+#' @param kde Overlay a KDE curve. When adding a manual ggplot2 facet,
+#'   each panel uses its own observations for the bars and curve. Bin edges
+#'   remain shared across panels.
 #' @param kde_kws Arguments for the KDE (e.g. `bw_adjust`).
 #' @param thresh Bivariate-only. Cells with a value at or below `thresh` are left
 #'   transparent (default `0`, so empty cells are blank); `NULL` fills every cell.
@@ -121,6 +123,8 @@ histplot <- function(
   .facet_vars = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   # Bivariate: a 2-D count heatmap when both x and y are supplied, mirroring
   # seaborn's `histplot(x, y)`. Bins both variables and maps cell fill to the
   # binned statistic through a continuous colormap.
@@ -128,7 +132,7 @@ histplot <- function(
     if (!is.null(hue)) {
       rb_warn_bivariate_hue("histograms")
     }
-    return(rb_histplot_bivariate(
+    p <- rb_histplot_bivariate(
       data = data,
       x = x,
       y = y,
@@ -147,6 +151,14 @@ histplot <- function(
       legend = legend,
       .facet_vars = .facet_vars,
       ...
+    )
+    return(rb_panel_plot(
+      p,
+      .self,
+      .args,
+      match.call(),
+      TRUE,
+      reserved = c(".x", ".y", ".w")
     ))
   }
 
@@ -333,7 +345,11 @@ histplot <- function(
     any_legend = hue_present,
     breaks = FALSE
   )
-  reaborn_plot(p, call = match.call())
+  # Reuse the original bin grid so panel counts compare like with like.
+  .args$bins <- edges
+  .args$binwidth <- NULL
+  .args$discrete <- FALSE
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 # Apply stacking / filling / dodging to the per-group bar frame.
@@ -532,7 +548,7 @@ rb_histplot_bivariate <- function(
     lapply(seq_len(nrow(combos)), function(i) {
       sel <- rep(TRUE, nrow(work))
       for (fv in facet_vars) {
-        sel <- sel & as.character(work[[fv]]) == as.character(combos[i, fv])
+        sel <- sel & work[[fv]] %in% combos[[fv]][i]
       }
       gw <- if (!is.null(wts)) work$.w[sel] else NULL
       counts <- .rb_bin_counts_2d(
@@ -673,6 +689,9 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 #' @param bw_method,bw_adjust Bandwidth controls (scipy-compatible).
 #' @param gridsize,cut,clip KDE grid controls.
 #' @param levels,thresh Bivariate contour levels and density threshold.
+#'   Manual ggplot2 facets are supported for univariate curves. Adding facets
+#'   to bivariate contours raises an error because the contour breaks depend
+#'   on the fitted surface.
 #' @return A `reaborn_plot`.
 #' @param log_scale Reserved for compatibility.
 #' @param .facet_vars Internal; facet columns forwarded by the figure-level dispatchers (catplot/displot/relplot). Not intended for direct use.
@@ -708,6 +727,8 @@ kdeplot <- function(
   .facet_vars = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   bivariate <- !is.null(x) && !is.null(y)
   if (bivariate) {
     if (!is.null(hue)) {
@@ -905,7 +926,7 @@ kdeplot <- function(
     any_legend = hue_present,
     breaks = FALSE
   )
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 # Stack / fill KDE curves on a shared grid.
@@ -1008,7 +1029,19 @@ rb_kdeplot_bivariate <- function(
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
   p <- rb_finish_plot(p, xlab = v$names$x, ylab = v$names$y, legend = FALSE)
-  reaborn_plot(p, call = match.call())
+  p <- reaborn_plot(p, call = match.call())
+  # The contour levels are calculated from a single density surface.
+  # Repeating these breaks over other populations would mislabel mass.
+  attr(p, "rb_refacet") <- function(facet, vars) {
+    if (length(vars)) {
+      stop(
+        "Manual facets are unsupported for bivariate KDE contours.",
+        call. = FALSE
+      )
+    }
+    list(plot = p, facet = facet)
+  }
+  p
 }
 
 # 2-D Gaussian KDE matching scipy.stats.gaussian_kde (full covariance).
@@ -1066,6 +1099,7 @@ rb_iso_proportion_levels <- function(z, levels, thresh = 0.05) {
 #' Plot an empirical cumulative distribution function
 #'
 #' Port of `seaborn.ecdfplot`. Returns a [reaborn_plot].
+#' Manual ggplot2 facets recompute each curve within its panel.
 #'
 #' @inheritParams histplot
 #' @param stat `"proportion"`, `"count"`, or `"percent"`.
@@ -1097,6 +1131,8 @@ ecdfplot <- function(
   .facet_vars = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
   v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
@@ -1215,7 +1251,7 @@ ecdfplot <- function(
     legend_data = ld,
     any_legend = hue_present
   )
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 #' Plot marginal rug ticks

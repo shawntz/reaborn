@@ -70,6 +70,10 @@
 #' Port of `seaborn.regplot`. The confidence band is a bootstrap interval, like
 #' seaborn. Returns a [reaborn_plot].
 #'
+#' Adding [ggplot2::facet_wrap()] or [ggplot2::facet_grid()] to this plot
+#' fits the model and confidence band separately on each panel's observations.
+#' Supply the facet variables in the original data frame.
+#'
 #' @param data A data frame.
 #' @param x,y Variables.
 #' @param order Polynomial order for the fit (default 1, linear).
@@ -115,6 +119,8 @@ regplot <- function(
   y_jitter = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   v <- rb_assign_variables(data, x = x, y = y)
   df <- rb_drop_na(v$data, c("x", "y"))
   xv <- df$x
@@ -191,12 +197,14 @@ regplot <- function(
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
   p <- rb_finish_plot(p, xlab = v$names$x, ylab = v$names$y, legend = FALSE)
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 #' Plot the residuals of a linear regression
 #'
 #' Port of `seaborn.residplot`. Returns a [reaborn_plot].
+#' Manual ggplot2 facets recompute the residuals and optional smooth within
+#' each panel.
 #'
 #' @inheritParams regplot
 #' @param lowess Add a lowess smooth of the residuals.
@@ -221,6 +229,8 @@ residplot <- function(
   line_kws = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   v <- rb_assign_variables(data, x = x, y = y)
   df <- rb_drop_na(v$data, c("x", "y"))
   fit <- stats::lm(df$y ~ stats::poly(df$x, order, raw = TRUE))
@@ -256,7 +266,7 @@ residplot <- function(
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
   p <- rb_finish_plot(p, xlab = v$names$x, ylab = "Residuals", legend = FALSE)
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 #' Figure-level interface for regression plots
