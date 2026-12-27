@@ -1368,7 +1368,17 @@ displot <- function(
   facet_kws = NULL,
   ...
 ) {
-  inputs <- rb_facet_inputs(data, row, col, weights, x = x, y = y, hue = hue)
+  inputs <- rb_facet_inputs(
+    data,
+    row,
+    col,
+    weights,
+    x = x,
+    y = y,
+    hue = hue,
+    row_order = row_order,
+    col_order = col_order
+  )
   data <- inputs$data
   x <- inputs$x
   y <- inputs$y
