@@ -9,8 +9,9 @@ rb_assign_variables(data = NULL, ...)
 \arguments{
 \item{data}{A data frame, or \code{NULL} when passing vectors directly.}
 
-\item{...}{Named role assignments (\verb{x=}, \verb{y=}, \verb{hue=}, ...). Each value is
-either a length-1 column name found in \code{data}, or a vector of values.}
+\item{...}{Named role assignments (\verb{x=}, \verb{y=}, \verb{hue=}, ...). A single
+string names a column in \code{data}. Use \code{I("label")} for a literal string.
+Other scalars are repeated. Vectors must match the observation count.}
 }
 \value{
 A list with \code{data} (tidy frame, columns named by role), \code{names}
