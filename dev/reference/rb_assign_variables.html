@@ -94,8 +94,9 @@
 
 
 <dt id="arg--">...<a class="anchor" aria-label="anchor" href="#arg--"></a></dt>
-<dd><p>Named role assignments (<code>x=</code>, <code>y=</code>, <code>hue=</code>, ...). Each value is
-either a length-1 column name found in <code>data</code>, or a vector of values.</p></dd>
+<dd><p>Named role assignments (<code>x=</code>, <code>y=</code>, <code>hue=</code>, ...). A single
+string names a column in <code>data</code>. Use <code>I("label")</code> for a literal string.
+Other scalars are repeated. Vectors must match the observation count.</p></dd>
 
 </dl></div>
     <div class="section level2">

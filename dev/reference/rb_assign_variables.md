@@ -16,8 +16,9 @@ rb_assign_variables(data = NULL, ...)
 
 - ...:
 
-  Named role assignments (`x=`, `y=`, `hue=`, ...). Each value is either
-  a length-1 column name found in `data`, or a vector of values.
+  Named role assignments (`x=`, `y=`, `hue=`, ...). A single string
+  names a column in `data`. Use `I("label")` for a literal string. Other
+  scalars are repeated. Vectors must match the observation count.
 
 ## Value
 
