@@ -1,3 +1,18 @@
+# reaborn (development version)
+
+* `pointplot()`, `barplot()`, `lineplot()` and their `catplot()` and `relplot()`
+  kinds now use observation weights for means and percentile bootstrap
+  intervals. Supply a numeric column name or an aligned vector. Use
+  `errorbar = NULL`, `"ci"` or `list("ci", level)`. Unsupported estimators,
+  intervals, unit grouping and nonaggregating kinds raise errors.
+* Categorical plots now evaluate computed wrap and grid facets on the
+  original rows. For example, `pointplot(penguins, "island", "bill_depth_mm")
+  + ggplot2::facet_wrap(~ (species == "Gentoo"))` pools all observations in
+  each panel and category. `countplot()` normalizes percentages per panel.
+* `violinplot(inner = "quart")` and `violinplot(inner = "stick")` now draw
+  crossbars to the local violin edges in both orientations, including
+  dodged and split hue groups.
+
 # reaborn v1.0.2
 
 ## What's Changed

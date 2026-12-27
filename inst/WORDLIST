@@ -21,6 +21,7 @@ Composable
 config
 coords
 countplot
+cran
 cubehelix
 Cubehelix
 desaturate
@@ -60,6 +61,7 @@ matplotlib's
 md
 navbar
 nd
+nonaggregating
 NSE
 numpy
 NumPy
@@ -69,6 +71,7 @@ pkgdown
 png
 pointplot
 PRs
+Quartile
 quickstart
 rasterization
 rb

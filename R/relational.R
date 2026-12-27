@@ -166,14 +166,20 @@ RB_SCATTER_STROKE <- 0.3
 #' bootstrap CI) is drawn. Returns a [reaborn_plot].
 #'
 #' @inheritParams scatterplot
-#' @param units,weights Column names/vectors for the unit grouping and weights.
+#' @param units A column name or vector identifying separate lines.
+#'   This bypasses aggregation and cannot be combined with weights.
+#' @param weights A numeric column name or a numeric vector with one weight
+#'   per original observation. See Observation weights below.
+#' @inheritSection barplot Observation weights
 #' @param dashes,markers Style mapping controls.
 #' @param estimator Aggregation function name or callable (default `"mean"`;
 #'   `NULL` to plot all observations).
 #' @param errorbar Error representation: a method name or `list(method, level)`
 #'   (default `list("ci", 95)`).
 #' @param n_boot,seed Bootstrap settings for `errorbar = "ci"`.
-#' @param orient,sort,err_style,err_kws See seaborn.
+#' @param orient With weights, `"x"` estimates y at each x and `"y"` estimates
+#'   x at each y. Unweighted calls group by x.
+#' @param sort,err_style,err_kws Sorting, interval style and style options.
 #' @param ... Passed to [ggplot2::geom_line].
 #' @return A `reaborn_plot`.
 #' @param style_order Order of style levels.
@@ -182,6 +188,9 @@ RB_SCATTER_STROKE <- 0.3
 #' fmri <- load_dataset("fmri")
 #' # Aggregated mean with a 95% bootstrap CI band across repeated observations
 #' lineplot(data = fmri, x = "timepoint", y = "signal", hue = "event")
+#' tips <- load_dataset("tips")
+#' lineplot(tips, "size", "tip", weights = tips$total_bill,
+#'          errorbar = list("ci", 90), n_boot = 200, seed = 42)
 #' # Add a style semantic to distinguish brain regions
 #' lineplot(
 #'   data = fmri, x = "timepoint", y = "signal",
@@ -218,6 +227,7 @@ lineplot <- function(
   .facet_vars = NULL,
   ...
 ) {
+  rb_check_weighted(weights, estimator, errorbar, n_boot, units)
   v <- rb_assign_variables(
     data,
     x = x,
@@ -227,7 +237,12 @@ lineplot <- function(
     style = style,
     units = units
   )
-  mb <- rb_make_base(data, v, c("x", "y", "hue", "size", "style", "units"))
+  v$data$weights <- rb_weight_vector(data, weights, nrow(v$data))
+  mb <- rb_make_base(
+    data,
+    v,
+    c("x", "y", "hue", "size", "style", "units", "weights")
+  )
   vd <- mb$vd
 
   hue_m <- rb_resolve_hue(
@@ -285,35 +300,45 @@ lineplot <- function(
   }
 
   aggregate <- !is.null(estimator) && !has_units
+  # Weighted lines can estimate x at each y. Preserve the original x grouping
+  # for unweighted calls.
+  horizontal <- !is.null(weights) && identical(orient, "y")
+  pos_col <- if (horizontal) ".y" else ".x"
+  xcol <- ".x"
+  ycol <- ".y"
   if (aggregate) {
     plotdf <- rb_aggregate(
       adf,
-      pos_col = ".x",
-      value_col = ".y",
+      pos_col = pos_col,
+      value_col = if (horizontal) ".x" else ".y",
       group_cols = grp_cols,
       estimator = estimator,
       errorbar = errorbar,
       n_boot = n_boot,
-      seed = seed
+      seed = seed,
+      weights = vd[["weights"]]
     )
-    ycol <- "estimate"
+    if (horizontal) xcol <- "estimate" else ycol <- "estimate"
   } else {
     plotdf <- adf
-    ycol <- ".y"
   }
 
   line_grp <- c(grp_cols, if (has_units) ".units")
   plotdf$.grp <- if (length(line_grp)) {
-    interaction(plotdf[line_grp], drop = TRUE, lex.order = TRUE)
+    rb_group_key(plotdf[line_grp])
   } else {
-    factor(1)
+    factor(rep(1, nrow(plotdf)))
   }
   if (isTRUE(sort)) {
-    plotdf <- plotdf[order(plotdf$.grp, plotdf$.x), , drop = FALSE]
+    plotdf <- plotdf[order(plotdf$.grp, plotdf[[pos_col]]), , drop = FALSE]
   }
 
   # Aesthetic mapping.
-  mapping <- ggplot2::aes(x = .data$.x, y = .data[[ycol]], group = .data$.grp)
+  mapping <- ggplot2::aes(
+    x = .data[[xcol]],
+    y = .data[[ycol]],
+    group = .data$.grp
+  )
   if (isTRUE(hue_m$mapped)) {
     mapping$colour <- rlang::sym(".hue")
   }
@@ -326,6 +351,9 @@ lineplot <- function(
 
   default_color <- color_palette(.reaborn_get("palette", "deep"), 1)
   line_args <- list(...)
+  if (horizontal) {
+    line_args$orientation <- "y"
+  }
   if (!isTRUE(size_m$mapped) && is.null(line_args$linewidth)) {
     line_args$linewidth <- rb_line_default_width()
   }
@@ -338,18 +366,27 @@ lineplot <- function(
   # Error band / bars first (drawn under the line).
   band_alpha <- (err_kws %||% list())$alpha %||% 0.2
   if (aggregate && !is.null(errorbar) && any(is.finite(plotdf$ymin))) {
-    if (identical(err_style, "band")) {
-      band_map <- ggplot2::aes(
+    interval <- if (horizontal) {
+      ggplot2::aes(
+        y = .data$.y,
+        xmin = .data$ymin,
+        xmax = .data$ymax,
+        group = .data$.grp
+      )
+    } else {
+      ggplot2::aes(
         x = .data$.x,
         ymin = .data$ymin,
         ymax = .data$ymax,
         group = .data$.grp
       )
+    }
+    if (identical(err_style, "band")) {
       if (isTRUE(hue_m$mapped)) {
-        band_map$fill <- rlang::sym(".hue")
+        interval$fill <- rlang::sym(".hue")
       }
       band_args <- list(
-        mapping = band_map,
+        mapping = interval,
         alpha = band_alpha,
         colour = NA,
         show.legend = FALSE,
@@ -360,18 +397,12 @@ lineplot <- function(
       }
       p <- p + do.call(ggplot2::geom_ribbon, band_args)
     } else if (identical(err_style, "bars")) {
-      eb_map <- ggplot2::aes(
-        x = .data$.x,
-        ymin = .data$ymin,
-        ymax = .data$ymax,
-        group = .data$.grp
-      )
       if (isTRUE(hue_m$mapped)) {
-        eb_map$colour <- rlang::sym(".hue")
+        interval$colour <- rlang::sym(".hue")
       }
       p <- p +
         ggplot2::geom_errorbar(
-          eb_map,
+          interval,
           width = 0,
           show.legend = FALSE,
           inherit.aes = FALSE
@@ -414,7 +445,7 @@ lineplot <- function(
     xlab = v$names$x,
     ylab = v$names$y,
     legend = legend,
-    legend_data = list(x = plotdf$.x, y = plotdf[[ycol]]),
+    legend_data = list(x = plotdf[[xcol]], y = plotdf[[ycol]]),
     any_legend = any(hue_m$mapped, size_m$mapped, style_m$mapped)
   )
   reaborn_plot(p, call = match.call())
@@ -436,6 +467,9 @@ rb_line_default_width <- function() .rb_lw(SEABORN_DEFAULTS$linewidth)
 #' seaborn FacetGrid.
 #'
 #' @inheritParams lineplot
+#' @param weights A numeric column name or vector for `kind = "line"`.
+#'   Vectors must match the rows before missing facets are removed.
+#' @inheritSection barplot Observation weights
 #' @param row,col Column names to facet by.
 #' @param col_wrap Wrap the column facets at this width.
 #' @param row_order,col_order Facet orderings.
@@ -485,23 +519,33 @@ relplot <- function(
   facet_kws = NULL,
   ...
 ) {
-  data <- rb_drop_facet_na(data, row, col)
-  common <- list(
-    data = data,
+  if (!is.null(weights) && !identical(kind, "line")) {
+    stop("`weights` require kind = \"line\" in relplot().", call. = FALSE)
+  }
+  inputs <- rb_facet_inputs(
+    data,
+    row,
+    col,
+    weights,
     x = x,
     y = y,
     hue = hue,
     size = size,
-    style = style,
-    palette = palette,
-    hue_order = hue_order,
-    hue_norm = hue_norm,
-    sizes = sizes,
-    size_order = size_order,
-    size_norm = size_norm,
-    style_order = style_order,
-    legend = legend,
-    ...
+    style = style
+  )
+  common <- c(
+    inputs,
+    list(
+      palette = palette,
+      hue_order = hue_order,
+      hue_norm = hue_norm,
+      sizes = sizes,
+      size_order = size_order,
+      size_norm = size_norm,
+      style_order = style_order,
+      legend = legend,
+      ...
+    )
   )
   if (kind == "line") {
     common$units <- units
@@ -517,7 +561,7 @@ relplot <- function(
   }
 
   # Apply faceting honoring optional level orders.
-  p <- rb_facet(p, data, row, col, col_wrap, row_order, col_order)
+  p <- rb_facet(p, inputs$data, row, col, col_wrap, row_order, col_order)
 
   # Figure-level functions put the legend OUTSIDE (to the right), like FacetGrid.
   p <- p + rb_legend_right()
@@ -533,21 +577,47 @@ relplot <- function(
 # in `rb_gaussian_kde`, and otherwise paints a spurious "var = NA" panel.
 #' @keywords internal
 rb_drop_facet_na <- function(data, row = NULL, col = NULL) {
+  rb_facet_inputs(data, row, col)$data
+}
+
+# Apply the very same mask to all row-aligned vectors. Validate weights on
+# the original rows: a shorter vector must not fit by accident after dropping.
+rb_facet_inputs <- function(data, row, col, weights = NULL, ...) {
+  inputs <- list(data = data, ...)
+  inputs$weights <- weights
   if (!is.data.frame(data)) {
-    return(data)
+    return(inputs)
   }
   vars <- Filter(
     function(v) is.character(v) && length(v) == 1L && v %in% names(data),
     list(row, col)
   )
   if (!length(vars)) {
-    return(data)
+    return(inputs)
   }
   keep <- rep(TRUE, nrow(data))
   for (v in vars) {
     keep <- keep & !is.na(data[[v]])
   }
-  data[keep, , drop = FALSE]
+  if (all(keep)) {
+    return(inputs)
+  }
+  inputs$weights <- rb_weight_vector(data, weights)
+  inputs$data <- data[keep, , drop = FALSE]
+  for (role in setdiff(names(inputs), "data")) {
+    v <- inputs[[role]]
+    if (is.null(v) || (length(v) == 1L && role != "weights")) {
+      next
+    }
+    if (length(v) != nrow(data)) {
+      stop(
+        sprintf("`%s` length must match the rows of `data`.", role),
+        call. = FALSE
+      )
+    }
+    inputs[[role]] <- v[keep]
+  }
+  inputs
 }
 
 # Add facet_wrap / facet_grid to a plot from string row/col column names, using
@@ -580,6 +650,15 @@ rb_facet <- function(
     }
     p <- relevel(p, col, col_order)
     p <- relevel(p, row, row_order)
+    # No complete value/weight pairs can leave ggplot2 without a single
+    # faceting value. Retain the ordered panel labels without adding marks.
+    if (nrow(data) && !nrow(p$data) && "estimate" %in% names(p$data)) {
+      panels <- unique(data[c(row, col)])
+      for (var in names(panels)) {
+        panels[[var]] <- factor(panels[[var]], levels = levels(p$data[[var]]))
+      }
+      p <- p + ggplot2::geom_blank(data = panels, inherit.aes = FALSE)
+    }
   }
   labeller <- rb_label_eq
   if (!is.null(col) && is.null(row)) {

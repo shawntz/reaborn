@@ -46,9 +46,10 @@ catplot(
 
 \item{estimator, errorbar, n_boot, seed}{Aggregation settings (bar/point).}
 
-\item{units}{Unit grouping for bootstrap (bar/point kinds).}
+\item{units}{Reserved. Leave as \code{NULL} with weights.}
 
-\item{weights}{Observation weights (bar/point kinds).}
+\item{weights}{A numeric column name or vector for \code{kind = "bar"} or
+\code{"point"}. Vectors must match the rows before missing facets are removed.}
 
 \item{order, hue_order}{Level orderings.}
 
@@ -74,6 +75,22 @@ Port of \code{seaborn.catplot}. Dispatches to \link{stripplot} (\code{kind = "st
 \link{boxplot}, \link{barplot}, \link{pointplot}, or \link{countplot} and adds row/col faceting.
 Returns a faceted \link{reaborn_plot}.
 }
+\section{Observation weights}{
+
+Use \code{estimator = "mean"}, \code{units = NULL} and \code{errorbar = NULL}, \code{"ci"} or
+\code{list("ci", level)} with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+\code{\link[stats:weighted.mean]{stats::weighted.mean()}} on the paired values and weights. Zero-weight
+rows participate in sampling. Percentiles exclude draws with zero total
+weight. If none remain there is no interval. A fixed \code{seed} repeats the
+draws in R. Python uses a different random number generator.
+}
+
 \examples{
 tips <- load_dataset("tips")
 catplot(data = tips, x = "day", y = "total_bill", hue = "smoker",

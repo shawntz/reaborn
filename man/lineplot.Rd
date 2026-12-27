@@ -43,7 +43,11 @@ lineplot(
 \item{hue, size, style}{Column names/vectors for color, size, and marker-style
 semantics.}
 
-\item{units, weights}{Column names/vectors for the unit grouping and weights.}
+\item{units}{A column name or vector identifying separate lines.
+This bypasses aggregation and cannot be combined with weights.}
+
+\item{weights}{A numeric column name or a numeric vector with one weight
+per original observation. See Observation weights below.}
 
 \item{palette, hue_order, hue_norm}{Control the color mapping.}
 
@@ -61,7 +65,10 @@ semantics.}
 
 \item{n_boot, seed}{Bootstrap settings for \code{errorbar = "ci"}.}
 
-\item{orient, sort, err_style, err_kws}{See seaborn.}
+\item{orient}{With weights, \code{"x"} estimates y at each x and \code{"y"} estimates
+x at each y. Unweighted calls group by x.}
+
+\item{sort, err_style, err_kws}{Sorting, interval style and style options.}
 
 \item{legend}{\code{"auto"}, \code{"brief"}, \code{"full"}, or \code{FALSE}.}
 
@@ -77,10 +84,29 @@ Port of \code{seaborn.lineplot}. When the data has repeated observations per x
 value, they are aggregated (default: mean) and an error band (default: 95\%
 bootstrap CI) is drawn. Returns a \link{reaborn_plot}.
 }
+\section{Observation weights}{
+
+Use \code{estimator = "mean"}, \code{units = NULL} and \code{errorbar = NULL}, \code{"ci"} or
+\code{list("ci", level)} with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+\code{\link[stats:weighted.mean]{stats::weighted.mean()}} on the paired values and weights. Zero-weight
+rows participate in sampling. Percentiles exclude draws with zero total
+weight. If none remain there is no interval. A fixed \code{seed} repeats the
+draws in R. Python uses a different random number generator.
+}
+
 \examples{
 fmri <- load_dataset("fmri")
 # Aggregated mean with a 95\% bootstrap CI band across repeated observations
 lineplot(data = fmri, x = "timepoint", y = "signal", hue = "event")
+tips <- load_dataset("tips")
+lineplot(tips, "size", "tip", weights = tips$total_bill,
+         errorbar = list("ci", 90), n_boot = 200, seed = 42)
 # Add a style semantic to distinguish brain regions
 lineplot(
   data = fmri, x = "timepoint", y = "signal",
