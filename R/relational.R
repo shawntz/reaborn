@@ -384,6 +384,12 @@ lineplot <- function(
     if (identical(err_style, "band")) {
       if (isTRUE(hue_m$mapped)) {
         interval$fill <- rlang::sym(".hue")
+        # Match the line palette, limits and normalization without adding
+        # a duplicate guide or changing the original colour scale.
+        fill_scale <- hue_m$scale$clone()
+        fill_scale$aesthetics <- "fill"
+        fill_scale$guide <- "none"
+        p <- p + fill_scale
       }
       band_args <- list(
         mapping = interval,
@@ -420,18 +426,6 @@ lineplot <- function(
   # Scales.
   if (isTRUE(hue_m$mapped)) {
     p <- p + hue_m$scale
-    if (
-      hue_m$type == "categorical" && aggregate && identical(err_style, "band")
-    ) {
-      p <- p +
-        ggplot2::scale_fill_manual(
-          values = stats::setNames(
-            rb_categorical_colors(length(hue_m$levels), palette),
-            hue_m$levels
-          ),
-          guide = "none"
-        )
-    }
   }
   if (isTRUE(size_m$mapped)) {
     p <- p + size_m$scale
