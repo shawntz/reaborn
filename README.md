@@ -64,7 +64,7 @@ scatterplot(data = penguins, x = "bill_length_mm", y = "bill_depth_mm", hue = "s
   ggplot2::labs(title = "Penguin bills")
 ```
 
-## Weighted means and computed facets (development version)
+## Weighted means and computed facets (since 1.0.3)
 
 Supply a numeric column name or one weight per original row. The following
 example estimates the mean tip by day, weighting each bill by party size.
