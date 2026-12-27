@@ -85,7 +85,10 @@ kdeplot(
 
 - levels, thresh:
 
-  Bivariate contour levels and density threshold.
+  Bivariate contour levels and density threshold. Manual ggplot2 facets
+  are supported for univariate curves. Adding facets to bivariate
+  contours raises an error because the contour breaks depend on the
+  fitted surface.
 
 - gridsize, cut, clip:
 

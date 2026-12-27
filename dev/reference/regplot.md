@@ -94,6 +94,16 @@ regplot(
 
 A `reaborn_plot`.
 
+## Details
+
+Adding
+[`ggplot2::facet_wrap()`](https://ggplot2.tidyverse.org/reference/facet_wrap.html)
+or
+[`ggplot2::facet_grid()`](https://ggplot2.tidyverse.org/reference/facet_grid.html)
+to this plot fits the model and confidence band separately on each
+panel's observations. Supply the facet variables in the original data
+frame.
+
 ## Examples
 
 ``` r

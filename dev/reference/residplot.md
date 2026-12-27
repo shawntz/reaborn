@@ -2,6 +2,8 @@
 
 Port of `seaborn.residplot`. Returns a
 [reaborn_plot](https://reaborn.org/dev/reference/reaborn_plot.md).
+Manual ggplot2 facets recompute the residuals and optional smooth within
+each panel.
 
 ## Usage
 
