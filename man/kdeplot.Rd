@@ -40,7 +40,12 @@ horizontal histogram).}
 
 \item{hue}{Grouping variable for color.}
 
-\item{weights}{Optional observation weights.}
+\item{weights}{A column name or numeric vector with one weight per original
+observation. Weights must be finite and nonnegative. Missing observations
+and weights are omitted together. Each group needs positive total weight
+and positive variance in every direction. Weighted estimates require
+\code{multiple = "layer"}. Weighted bivariate estimates do not support
+\code{cumulative = TRUE}, clipping, or facets.}
 
 \item{palette, hue_order, hue_norm, color}{Color controls.}
 
@@ -74,11 +79,17 @@ on the fitted surface.}
 A \code{reaborn_plot}.
 }
 \description{
-Port of \code{seaborn.kdeplot}. The KDE matches \code{scipy.stats.gaussian_kde} exactly.
-Returns a \link{reaborn_plot}.
+Estimate a distribution with Gaussian kernels. Returns a \link{reaborn_plot}.
+}
+\details{
+Weighted estimates use the weighted sample covariance and effective sample
+size to select the bandwidth. With \code{common_norm = TRUE}, each group's share
+of the total weight scales its density or cumulative curve. With
+\code{common_norm = FALSE}, each group is normalized independently.
 }
 \examples{
 penguins <- load_dataset("penguins")
+kdeplot(x = c(0, 2, 6), weights = c(8, 1, 1))
 kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", fill = TRUE)
 kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", multiple = "stack")
 }

@@ -3,10 +3,26 @@
 # computed in R via the exact scipy/numpy ports in core-density.R, then drawn
 # with geoms, so reaborn does not inherit ggplot2's different binning/bandwidth.
 
-# Weighted bin counts for one group on fixed edges.
+# Resolve observation weights before complete-case filtering. Unlike scalar
+# aesthetics, a weight vector must already align with the input rows.
+rb_dist_base <- function(data, v, weights) {
+  v$data$weights <- rb_weight_vector(data, weights, nrow(v$data))
+  rb_make_base(data, v, names(v$data))
+}
+
+rb_dist_mass <- function(total) {
+  if (!is.finite(total) || total <= 0) {
+    stop("Distribution weights must have positive finite mass.", call. = FALSE)
+  }
+  total
+}
+
+# Weighted bin counts for one group on fixed edges. Underflow and overflow
+# indices fall outside the factor levels, so tapply drops those rows. Only
+# the last bin includes its right endpoint, in both one and two dimensions.
 .rb_bin_counts <- function(x, edges, weights = NULL) {
   w <- weights %||% rep(1, length(x))
-  idx <- findInterval(x, edges, rightmost.closed = TRUE, all.inside = TRUE)
+  idx <- findInterval(x, edges, rightmost.closed = TRUE)
   counts <- numeric(length(edges) - 1)
   tab <- tapply(w, factor(idx, levels = seq_along(counts)), sum)
   counts[!is.na(tab)] <- tab[!is.na(tab)]
@@ -19,8 +35,8 @@
   w <- weights %||% rep(1, length(x))
   nx <- length(x_edges) - 1
   ny <- length(y_edges) - 1
-  ix <- findInterval(x, x_edges, rightmost.closed = TRUE, all.inside = TRUE)
-  iy <- findInterval(y, y_edges, rightmost.closed = TRUE, all.inside = TRUE)
+  ix <- findInterval(x, x_edges, rightmost.closed = TRUE)
+  iy <- findInterval(y, y_edges, rightmost.closed = TRUE)
   fx <- factor(ix, levels = seq_len(nx))
   fy <- factor(iy, levels = seq_len(ny))
   tab <- tapply(w, list(fx, fy), sum)
@@ -33,6 +49,9 @@
 # (common_norm) across groups.
 .rb_hist_stat <- function(counts, widths, stat, total = NULL) {
   tot <- total %||% sum(counts)
+  if (stat %in% c("density", "probability", "proportion", "percent")) {
+    rb_dist_mass(tot)
+  }
   switch(
     stat,
     count = counts,
@@ -164,8 +183,8 @@ histplot <- function(
 
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
   facet_vars <- intersect(.facet_vars %||% character(0), names(mb$base))
@@ -192,7 +211,8 @@ histplot <- function(
   edges <- rb_hist_bins(vals, bins, binrange, binwidth, discrete)
   widths <- diff(edges) * shrink
   mids <- edges[-length(edges)] + diff(edges) / 2
-  grand_total <- sum(!is.na(vals))
+  in_range <- vals >= edges[1L] & vals <= edges[length(edges)]
+  grand_total <- if (is.null(wts)) sum(in_range) else sum(wts[in_range])
 
   # Per-group statistic, split by hue level and (for displot) facet combination.
   work <- data.frame(.val = vals, .group = groups, stringsAsFactors = FALSE)
@@ -513,8 +533,8 @@ rb_histplot_bivariate <- function(
   .facet_vars,
   ...
 ) {
-  v <- rb_assign_variables(data, x = x, y = y, weights = weights)
-  mb <- rb_make_base(data, v, c("x", "y", "weights"))
+  v <- rb_assign_variables(data, x = x, y = y)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   xv <- vd[["x"]]
   yv <- vd[["y"]]
@@ -657,6 +677,9 @@ rb_histplot_bivariate <- function(
 # form accumulates counts along both axes).
 rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
   total <- sum(counts)
+  if (stat %in% c("density", "probability", "proportion", "percent")) {
+    rb_dist_mass(total)
+  }
   z <- switch(
     stat,
     count = counts,
@@ -677,10 +700,20 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 
 #' Plot a univariate or bivariate kernel density estimate
 #'
-#' Port of `seaborn.kdeplot`. The KDE matches `scipy.stats.gaussian_kde` exactly.
-#' Returns a [reaborn_plot].
+#' Estimate a distribution with Gaussian kernels. Returns a [reaborn_plot].
+#'
+#' Weighted estimates use the weighted sample covariance and effective sample
+#' size to select the bandwidth. With `common_norm = TRUE`, each group's share
+#' of the total weight scales its density or cumulative curve. With
+#' `common_norm = FALSE`, each group is normalized independently.
 #'
 #' @inheritParams histplot
+#' @param weights A column name or numeric vector with one weight per original
+#'   observation. Weights must be finite and nonnegative. Missing observations
+#'   and weights are omitted together. Each group needs positive total weight
+#'   and positive variance in every direction. Weighted estimates require
+#'   `multiple = "layer"`. Weighted bivariate estimates do not support
+#'   `cumulative = TRUE`, clipping, or facets.
 #' @param fill Fill under the density curve (default `FALSE`).
 #' @param multiple `"layer"`, `"stack"`, or `"fill"`.
 #' @param common_norm,common_grid Share normalization / evaluation grid across
@@ -697,6 +730,7 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 #' @param .facet_vars Internal; facet columns forwarded by the figure-level dispatchers (catplot/displot/relplot). Not intended for direct use.
 #' @examples
 #' penguins <- load_dataset("penguins")
+#' kdeplot(x = c(0, 2, 6), weights = c(8, 1, 1))
 #' kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", fill = TRUE)
 #' kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", multiple = "stack")
 #' @export
@@ -730,7 +764,18 @@ kdeplot <- function(
   .args <- c(as.list(environment()), list(...))
   .self <- sys.function()
   bivariate <- !is.null(x) && !is.null(y)
+  if (!is.null(weights) && !identical(multiple, "layer")) {
+    stop("Weighted KDE requires `multiple = \"layer\"`.", call. = FALSE)
+  }
   if (bivariate) {
+    if (
+      !is.null(weights) && (cumulative || !is.null(clip) || length(.facet_vars))
+    ) {
+      stop(
+        "Weighted bivariate KDE does not support cumulative, clip or facets.",
+        call. = FALSE
+      )
+    }
     if (!is.null(hue)) {
       rb_warn_bivariate_hue("densities")
     }
@@ -738,9 +783,8 @@ kdeplot <- function(
       data,
       x,
       y,
-      hue,
-      palette,
-      hue_order,
+      weights,
+      bw_method,
       color,
       fill,
       levels,
@@ -755,8 +799,8 @@ kdeplot <- function(
 
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
 
@@ -774,7 +818,8 @@ kdeplot <- function(
     )
   }
 
-  total <- length(vals)
+  wts <- vd[["weights"]]
+  total <- if (is.null(wts)) length(vals) else rb_dist_mass(sum(wts))
   shared_clip <- clip
   facet_vars <- intersect(.facet_vars %||% character(0), names(mb$base))
   work <- data.frame(.val = vals, .group = groups, stringsAsFactors = FALSE)
@@ -790,8 +835,10 @@ kdeplot <- function(
       for (fv in facet_vars) {
         sel <- sel & as.character(work[[fv]]) == as.character(combos[i, fv])
       }
-      gx <- work$.val[sel]
-      if (sum(!is.na(gx)) < 2) {
+      idx <- which(sel)
+      gx <- work$.val[idx]
+      gw <- wts[idx]
+      if (!length(idx) || (is.null(gw) && length(idx) < 2)) {
         return(NULL)
       }
       est <- rb_gaussian_kde(
@@ -801,10 +848,12 @@ kdeplot <- function(
         gridsize,
         cut,
         shared_clip,
+        weights = gw,
         cumulative = cumulative
       )
-      if (common_norm && !cumulative) {
-        est$y <- est$y * length(gx) / total
+      if (common_norm) {
+        mass <- if (is.null(gw)) length(gx) else sum(gw)
+        est$y <- est$y * (mass / total)
       }
       row <- data.frame(
         group = combos$.group[i],
@@ -885,6 +934,7 @@ kdeplot <- function(
   p <- p +
     ggplot2::geom_line(
       aes_line,
+      orientation = if (horizontal && !is.null(wts)) "y" else NA,
       linewidth = rb_line_default_width(),
       show.legend = hue_present && !do_fill,
       ...
@@ -966,9 +1016,8 @@ rb_kdeplot_bivariate <- function(
   data,
   x,
   y,
-  hue,
-  palette,
-  hue_order,
+  weights,
+  bw_method,
   color,
   fill,
   levels,
@@ -980,10 +1029,18 @@ rb_kdeplot_bivariate <- function(
   cmap = NULL,
   ...
 ) {
-  v <- rb_assign_variables(data, x = x, y = y, hue = hue)
-  mb <- rb_make_base(data, v, c("x", "y", "hue"))
+  v <- rb_assign_variables(data, x = x, y = y)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
-  dens <- rb_gaussian_kde_2d(vd[["x"]], vd[["y"]], bw_adjust, gridsize, cut)
+  dens <- rb_gaussian_kde_2d(
+    vd[["x"]],
+    vd[["y"]],
+    bw_adjust,
+    gridsize,
+    cut,
+    weights = vd[["weights"]],
+    bw_method = bw_method
+  )
   lev <- rb_iso_proportion_levels(
     dens$z,
     if (length(levels) == 1) levels else levels,
@@ -1045,29 +1102,38 @@ rb_kdeplot_bivariate <- function(
 }
 
 # 2-D Gaussian KDE matching scipy.stats.gaussian_kde (full covariance).
-rb_gaussian_kde_2d <- function(x, y, bw_adjust = 1, gridsize = 100, cut = 3) {
+rb_gaussian_kde_2d <- function(
+  x,
+  y,
+  bw_adjust = 1,
+  gridsize = 100,
+  cut = 3,
+  weights = NULL,
+  bw_method = "scott"
+) {
   ok <- !is.na(x) & !is.na(y)
+  if (!is.null(weights)) {
+    ok <- ok & !is.na(weights)
+    weights <- weights[ok]
+  }
   x <- x[ok]
   y <- y[ok]
-  n <- length(x)
-  d <- 2
-  factor <- n^(-1 / (d + 4)) * bw_adjust
-  cov <- stats::cov(cbind(x, y)) # ddof = 1
-  H <- factor^2 * cov
+  fit <- rb_kde_fit(cbind(x, y), weights, bw_method, bw_adjust)
+  H <- fit$H
   Hinv <- solve(H)
   detH <- det(H)
   bwx <- sqrt(H[1, 1])
   bwy <- sqrt(H[2, 2])
   gx <- seq(min(x) - cut * bwx, max(x) + cut * bwx, length.out = gridsize)
   gy <- seq(min(y) - cut * bwy, max(y) + cut * bwy, length.out = gridsize)
-  norm <- 1 / (n * 2 * pi * sqrt(detH))
+  norm <- 1 / (2 * pi * sqrt(detH))
   z <- matrix(0, gridsize, gridsize)
   for (j in seq_len(gridsize)) {
     for (k in seq_len(gridsize)) {
       ddx <- gx[j] - x
       ddy <- gy[k] - y
       m <- Hinv[1, 1] * ddx^2 + 2 * Hinv[1, 2] * ddx * ddy + Hinv[2, 2] * ddy^2
-      z[j, k] <- norm * sum(exp(-0.5 * m))
+      z[j, k] <- norm * sum(fit$w * exp(-0.5 * m))
     }
   }
   list(x = gx, y = gy, z = z)
@@ -1135,10 +1201,11 @@ ecdfplot <- function(
   .self <- sys.function()
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
+  wts <- vd[["weights"]] %||% rep(1, length(vals))
 
   hue_present <- "hue" %in% names(vd)
   if (hue_present) {
@@ -1167,23 +1234,18 @@ ecdfplot <- function(
       for (fv in facet_vars) {
         sel <- sel & as.character(work[[fv]]) == as.character(combos[i, fv])
       }
-      gx <- sort(work$.val[sel])
-      n <- length(gx)
-      if (!n) {
+      # Sort observation indices so each jump carries its original weight.
+      idx <- which(sel)
+      if (!length(idx)) {
         return(NULL)
       }
-      yy <- seq_len(n) / n
-      if (stat == "count") {
-        yy <- seq_len(n)
-      } else if (stat == "percent") {
-        yy <- yy * 100
-      }
-      top <- if (stat == "count") {
-        n
-      } else if (stat == "percent") {
-        100
-      } else {
-        1
+      idx <- idx[order(work$.val[idx])]
+      gx <- work$.val[idx]
+      yy <- cumsum(wts[idx])
+      total <- rb_dist_mass(yy[length(yy)])
+      top <- switch(stat, count = total, percent = 100, 1)
+      if (stat != "count") {
+        yy <- yy / total * top
       }
       if (complementary) {
         yy <- top - yy
@@ -1221,7 +1283,9 @@ ecdfplot <- function(
   p <- ggplot2::ggplot(curves) +
     ggplot2::geom_step(
       aes_step,
-      direction = "hv",
+      # Keep the path ordered by the observed variable in both orientations.
+      orientation = if (horizontal) "y" else "x",
+      direction = if (horizontal) "vh" else "hv",
       linewidth = rb_line_default_width(),
       show.legend = hue_present,
       ...
@@ -1381,7 +1445,12 @@ displot <- function(
   facet_kws = NULL,
   ...
 ) {
-  data <- rb_drop_facet_na(data, row, col)
+  inputs <- rb_facet_inputs(data, row, col, weights, x = x, y = y, hue = hue)
+  data <- inputs$data
+  x <- inputs$x
+  y <- inputs$y
+  hue <- inputs$hue
+  weights <- inputs$weights
   base_fun <- switch(
     kind,
     hist = histplot,
@@ -1401,9 +1470,7 @@ displot <- function(
     .facet_vars = c(row, col),
     ...
   )
-  if (kind != "ecdf") {
-    args$weights <- weights
-  }
+  args$weights <- weights
   p <- do.call(base_fun, args)
   p <- rb_facet(p, data, row, col, col_wrap, row_order, col_order)
   if (!is.null(row) || !is.null(col)) {
