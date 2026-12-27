@@ -47,15 +47,25 @@ rb_dist_mass <- function(total) {
 
 # Normalize counts on either a 1-D or 2-D grid. Compute the total on the
 # original bin masses, before accumulating along each axis.
-.rb_hist_stat <- function(counts, widths, stat, total = NULL, cumulative = FALSE) {
+.rb_hist_stat <- function(
+  counts,
+  widths,
+  stat,
+  total = NULL,
+  cumulative = FALSE
+) {
   tot <- total %||% sum(counts)
   if (cumulative) {
     # Integrating a density cancels the bin width (or cell area).
     stat <- switch(stat, density = "probability", frequency = "count", stat)
     if (is.matrix(counts)) {
       # Assign in place so even a single row or column retains its dimension.
-      for (j in seq_len(ncol(counts))) counts[, j] <- cumsum(counts[, j])
-      for (i in seq_len(nrow(counts))) counts[i, ] <- cumsum(counts[i, ])
+      for (j in seq_len(ncol(counts))) {
+        counts[, j] <- cumsum(counts[, j])
+      }
+      for (i in seq_len(nrow(counts))) {
+        counts[i, ] <- cumsum(counts[i, ])
+      }
     } else {
       counts <- cumsum(counts)
     }
