@@ -23,48 +23,148 @@ reaborn_plot <- function(plot, call = NULL) {
   plot
 }
 
-# The column name(s) a single facet quosure references. Plain symbols
-# (`~species`, `vars(species)`) come from all.vars(); the tidy-eval pronoun form
-# `.data[["col"]]` / `.data[[var]]` -- for which all.vars() yields the useless
-# ".data" -- is unwrapped by reading its index (evaluating a variable index in
-# the quosure's environment). Also handles the `.data$col` variant.
+# Return the source column for a direct lookup. A computed facet has no such
+# column: its *result* defines the groups, even if it references many columns.
 rb_facet_quo_var <- function(q) {
-  is_quo <- rlang::is_quosure(q)
-  expr <- if (is_quo) rlang::quo_get_expr(q) else q
+  expr <- rlang::quo_get_expr(q)
+  if (is.symbol(expr)) {
+    return(as.character(expr))
+  }
   if (
-    is.call(expr) &&
-      length(expr) == 3L &&
-      identical(expr[[2]], as.name(".data")) &&
-      (identical(expr[[1]], as.name("[[")) ||
-        identical(expr[[1]], as.name("$")))
+    rlang::is_call(expr, c("$", "[["), n = 2L) &&
+      identical(expr[[2]], as.name(".data"))
   ) {
     idx <- expr[[3]]
-    # `.data$col` takes the field name literally; `.data[[x]]` may index by a
-    # string literal or by a variable resolved in the quosure's environment.
-    if (identical(expr[[1]], as.name("$")) || is.character(idx)) {
+    if (rlang::is_call(expr, "$")) {
       return(as.character(idx))
     }
-    env <- if (is_quo) rlang::quo_get_env(q) else baseenv()
-    return(tryCatch(as.character(eval(idx, env)), error = function(e) {
-      character(0)
-    }))
+    idx <- tryCatch(eval(idx, rlang::quo_get_env(q)), error = function(e) NULL)
+    if (rlang::is_string(idx)) {
+      return(idx)
+    }
   }
-  all.vars(expr)
+  NA_character_
 }
 
-# The data-column names a ggplot2 Facet references (facet_wrap or facet_grid),
-# used to re-aggregate a categorical plot per panel before the facet is applied.
-#' @keywords internal
+# In wrap / grid order, one entry per facet, including computed placeholders.
 rb_facet_vars <- function(facet) {
-  quos <- c(
-    facet$params$facets, # facet_wrap()
-    facet$params$rows, # facet_grid(rows =)
-    facet$params$cols # facet_grid(cols =)
-  )
-  if (!length(quos)) {
-    return(character(0))
+  quos <- c(facet$params$facets, facet$params$rows, facet$params$cols)
+  vapply(quos, rb_facet_quo_var, character(1), USE.NAMES = FALSE)
+}
+
+rb_facet_value <- function(q, data) {
+  label <- rlang::as_label(q)
+  value <- tryCatch(rlang::eval_tidy(q, data), error = function(e) {
+    stop(
+      sprintf("Cannot evaluate facet `%s`: %s", label, conditionMessage(e)),
+      call. = FALSE
+    )
+  })
+  if (
+    !is.atomic(value) || !is.null(dim(value)) || length(value) != nrow(data)
+  ) {
+    stop(
+      sprintf("Facet `%s` must return one value per observation.", label),
+      call. = FALSE
+    )
   }
-  unique(unlist(lapply(quos, rb_facet_quo_var)))
+  value
+}
+
+# Evaluate before any filtering or aggregation. Give computed values private
+# column names, retaining the original quosure names for layout and labellers.
+# Facets are ggproto objects (environments), so never edit the caller's facet.
+rb_prepare_facets <- function(facet, vars, data, reserved, aggregate) {
+  params <- facet$params
+  margins <- aggregate && !isFALSE(params$margins %||% FALSE)
+  computed <- margins | is.na(vars) | vars %in% intersect(reserved, names(data))
+  if (!any(computed)) {
+    return(list(data = data, vars = vars, facet = facet))
+  }
+  if (!is.data.frame(data)) {
+    stop("Computed facets require the original `data` frame.", call. = FALSE)
+  }
+
+  keys <- paste0(".rb_facet_", seq_along(vars))
+  keys <- make.unique(c(names(data), keys))[ncol(data) + seq_along(keys)]
+  vars[computed] <- keys[computed]
+  original <- data
+  i <- 0L
+  for (field in c("facets", "rows", "cols")) {
+    for (j in seq_along(params[[field]])) {
+      i <- i + 1L
+      if (computed[i]) {
+        q <- params[[field]][[j]]
+        data[[vars[i]]] <- rb_facet_value(q, original)
+        params$rb_expressions[[vars[i]]] <- q
+        params[[field]][[j]] <- rlang::quo_set_expr(q, rlang::sym(vars[i]))
+      }
+    }
+  }
+  prepared <- ggplot2::ggproto(
+    NULL,
+    facet,
+    params = params,
+    setup_data = rb_facet_layers
+  )
+  if (margins) {
+    return(rb_grid_margins(prepared, vars, data))
+  }
+  list(data = data, vars = vars, facet = prepared)
+}
+
+# Grid margins put an observation in several panels. Ask ggplot2 for those
+# memberships before aggregating, including nested and selected margins.
+# Keep the original columns for x, y, hue and weights even when a facet uses
+# the very same column.
+rb_grid_margins <- function(facet, vars, data) {
+  keys <- data[vars]
+  keys$.row <- seq_len(nrow(keys))
+  params <- facet$setup_params(list(keys), facet$params)
+  layout <- facet$compute_layout(list(keys), params)
+  mapped <- facet$map_data(keys, layout, params)
+  labels <- c(names(params$rows), names(params$cols))
+  expanded <- data[mapped$.row, , drop = FALSE]
+  expanded[vars] <- layout[
+    match(mapped$PANEL, layout$PANEL),
+    labels,
+    drop = FALSE
+  ]
+
+  # Base the final layout on the original keys plus independent layers, which
+  # can introduce new levels. Only those layers still need margin copies.
+  facet$params$rb_keys <- unique(keys[vars])
+  facet$compute_layout <- function(data, params) {
+    extra <- Filter(function(d) isTRUE(attr(d, "rb_independent")), data)
+    ggplot2::FacetGrid$compute_layout(c(list(params$rb_keys), extra), params)
+  }
+  facet$map_data <- function(data, layout, params) {
+    if (!isTRUE(attr(data, "rb_independent"))) {
+      params$margins <- FALSE
+    }
+    ggplot2::FacetGrid$map_data(data, layout, params)
+  }
+  list(data = expanded, vars = vars, facet = facet, index = mapped$.row)
+}
+
+# Independent layers may supply their own unaggregated rows. Evaluate the same
+# facet on those rows when available. An annotation with no corresponding
+# variables belongs in every panel, as for an ordinary ggplot facet.
+rb_facet_layers <- function(data, params) {
+  lapply(data, function(layer) {
+    missing <- setdiff(names(params$rb_expressions), names(layer))
+    if (length(missing) && !is.null(params$rb_keys)) {
+      attr(layer, "rb_independent") <- TRUE
+    }
+    for (key in missing) {
+      q <- params$rb_expressions[[key]]
+      value <- tryCatch(rlang::eval_tidy(q, layer), error = function(e) NULL)
+      if (!is.null(value) && length(value) == nrow(layer)) {
+        layer[[key]] <- value
+      }
+    }
+    layer
+  })
 }
 
 #' Add to a reaborn plot, preserving its class
@@ -87,9 +187,10 @@ rb_facet_vars <- function(facet) {
 "+.reaborn_plot" <- function(e1, e2) {
   refacet <- attr(e1, "rb_refacet")
   if (!is.null(refacet) && inherits(e2, "Facet")) {
-    fvars <- rb_facet_vars(e2)
-    if (length(fvars)) {
-      rebuilt <- refacet(fvars)
+    vars <- rb_facet_vars(e2)
+    if (length(vars)) {
+      result <- refacet(e2, vars)
+      rebuilt <- result$plot
       # The rebuild carries a fresh hook; drop it so replaying components and
       # applying the user's facet compose as ordinary ggplot additions. Keep the
       # original seaborn-style call rather than the do.call() the hook used.
@@ -98,7 +199,7 @@ rb_facet_vars <- function(facet) {
       for (comp in attr(e1, "rb_pending") %||% list()) {
         rebuilt <- rebuilt + comp
       }
-      return(rebuilt + e2)
+      return(rebuilt + result$facet)
     }
   }
   res <- NextMethod()

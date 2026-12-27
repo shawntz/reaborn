@@ -43,7 +43,11 @@ relplot(
 \item{hue, size, style}{Column names/vectors for color, size, and marker-style
 semantics.}
 
-\item{units, weights}{Column names/vectors for the unit grouping and weights.}
+\item{units}{A column name or vector identifying separate lines.
+This bypasses aggregation and cannot be combined with weights.}
+
+\item{weights}{A numeric column name or vector for \code{kind = "line"}.
+Vectors must match the rows before missing facets are removed.}
 
 \item{row, col}{Column names to facet by.}
 
@@ -79,6 +83,22 @@ Port of \code{seaborn.relplot}. Draws \link{scatterplot} (\code{kind = "scatter"
 Returns a \link{reaborn_plot} (a faceted ggplot) with the legend outside, like a
 seaborn FacetGrid.
 }
+\section{Observation weights}{
+
+Use \code{estimator = "mean"}, \code{units = NULL} and \code{errorbar = NULL}, \code{"ci"} or
+\code{list("ci", level)} with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+\code{\link[stats:weighted.mean]{stats::weighted.mean()}} on the paired values and weights. Zero-weight
+rows participate in sampling. Percentiles exclude draws with zero total
+weight. If none remain there is no interval. A fixed \code{seed} repeats the
+draws in R. Python uses a different random number generator.
+}
+
 \examples{
 fmri <- load_dataset("fmri")
 relplot(

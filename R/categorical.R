@@ -13,7 +13,8 @@ rb_cat_setup <- function(
   order = NULL,
   hue_order = NULL,
   orient = NULL,
-  facet_vars = NULL
+  facet_vars = NULL,
+  weights = NULL
 ) {
   v <- rb_assign_variables(data, x = x, y = y, hue = hue)
   vd <- v$data
@@ -70,6 +71,7 @@ rb_cat_setup <- function(
 
   list(
     df = df,
+    weights = rb_weight_vector(data, weights, nrow(vd)),
     orient = orient,
     cat_levels = cat_levels,
     hue_levels = hue_levels,
@@ -133,11 +135,30 @@ rb_cat_finish <- function(p, setup, legend = "auto") {
 #   .args <- c(as.list(environment()), list(...))
 #   .self <- sys.function()
 # See `+.reaborn_plot()`, which consumes the hook.
-rb_cat_plot <- function(p, plotter, args, call) {
+rb_cat_plot <- function(p, plotter, args, call, aggregate = FALSE) {
   p <- reaborn_plot(p, call = call)
-  attr(p, "rb_refacet") <- function(facet_vars) {
-    args$.facet_vars <- unique(c(args$.facet_vars, facet_vars))
-    do.call(plotter, args)
+  reserved <- c(names(p$data), ".cat", ".val", ".hue")
+  attr(p, "rb_refacet") <- function(facet, vars) {
+    prepared <- rb_prepare_facets(facet, vars, args$data, reserved, aggregate)
+    if (!is.null(prepared$index)) {
+      for (role in c("x", "y", "hue", "weights")) {
+        v <- args[[role]]
+        if (length(v) > 1L || (role == "weights" && is.numeric(v))) {
+          args[[role]] <- v[prepared$index]
+        }
+      }
+    }
+    args$data <- prepared$data
+    args$.facet_vars <- unique(c(args$.facet_vars, prepared$vars))
+    plot <- do.call(plotter, args)
+    if (!is.null(args$weights) && !nrow(plot$data)) {
+      plot <- plot +
+        ggplot2::geom_blank(
+          data = unique(args$data[args$.facet_vars]),
+          inherit.aes = FALSE
+        )
+    }
+    list(plot = plot, facet = prepared$facet)
   }
   p
 }
@@ -238,7 +259,10 @@ boxplot <- function(
 #' Port of `seaborn.countplot`. Returns a [reaborn_plot].
 #'
 #' @inheritParams boxplot
+#' @inheritSection barplot Computed facets
 #' @param stat `"count"`, `"percent"`, `"proportion"`, or `"probability"`.
+#'   Percentages and proportions use all counted rows in each panel as
+#'   their denominator, across categories and hue groups.
 #' @param ... Passed to the bar geom.
 #' @return A `reaborn_plot`.
 #' @param dodge How to dodge bars by hue (`"auto"`, `TRUE`, or `FALSE`).
@@ -246,6 +270,8 @@ boxplot <- function(
 #' @examples
 #' penguins <- load_dataset("penguins")
 #' countplot(data = penguins, x = "species", hue = "sex")
+#' countplot(penguins, "island", stat = "percent") +
+#'   ggplot2::facet_wrap(~ (species == "Gentoo"))
 #'
 #' # Horizontal bars by assigning the categorical variable to y.
 #' tips <- load_dataset("tips")
@@ -288,31 +314,41 @@ countplot <- function(
   s <- rb_cat_setup(data, x, y, hue, order, hue_order, orient, .facet_vars)
   colors <- rb_cat_colors(s, palette, color, saturation)
 
-  # Count per category (x hue x facets).
-  grpcols <- c(".cat", if (s$has_hue) ".hue", s$facet_vars)
-  counts <- as.data.frame(table(s$df[grpcols]), stringsAsFactors = FALSE)
-  names(counts)[seq_along(grpcols)] <- grpcols
+  # Tabulate categories and hue within each observed panel. Keep the original
+  # facet values (including factor levels and NA) instead of table dimnames.
+  grpcols <- c(".cat", if (s$has_hue) ".hue")
+  count_panel <- function(idx) {
+    tab <- as.data.frame(
+      table(s$df[idx, grpcols, drop = FALSE]),
+      stringsAsFactors = FALSE
+    )
+    names(tab)[seq_along(grpcols)] <- grpcols
+    total <- sum(tab$Freq)
+    tab$value <- switch(
+      stat,
+      proportion = ,
+      probability = tab$Freq / total,
+      percent = tab$Freq / total * 100,
+      tab$Freq
+    )
+    for (fv in s$facet_vars) {
+      tab[[fv]] <- s$df[[fv]][rep(idx[1L], nrow(tab))]
+    }
+    tab
+  }
+  if (length(s$facet_vars) && nrow(s$df)) {
+    panels <- rb_group_key(s$df[s$facet_vars], s$facet_vars)
+    counts <- do.call(
+      rbind,
+      lapply(split(seq_len(nrow(s$df)), panels), count_panel)
+    )
+  } else {
+    counts <- count_panel(seq_len(nrow(s$df)))
+  }
   counts$.cat <- factor(counts$.cat, levels = s$cat_levels)
   if (s$has_hue) {
     counts$.hue <- factor(counts$.hue, levels = s$hue_levels)
   }
-  # Normalize proportion/percent within each facet panel (per-facet totals) so a
-  # faceted countplot's bars sum within their own panel, not across the whole
-  # figure. With no facets this reduces to the global total (unchanged).
-  total <- if (length(s$facet_vars)) {
-    fkey <- do.call(paste, c(counts[s$facet_vars], sep = "\r"))
-    stats::ave(counts$Freq, fkey, FUN = sum)
-  } else {
-    sum(counts$Freq)
-  }
-  counts$value <- switch(
-    stat,
-    count = counts$Freq,
-    proportion = ,
-    probability = counts$Freq / total,
-    percent = counts$Freq / total * 100,
-    counts$Freq
-  )
 
   position <- if (s$has_hue) {
     ggplot2::position_dodge2(preserve = "single")
@@ -378,7 +414,7 @@ countplot <- function(
   if (s$has_hue && !isFALSE(legend)) {
     p <- p + rb_legend_right()
   }
-  rb_cat_plot(p, .self, .args, match.call())
+  rb_cat_plot(p, .self, .args, match.call(), aggregate = TRUE)
 }
 
 # Aggregate a categorical setup's value by (cat, hue, facets) into est/ymin/ymax.
@@ -392,7 +428,9 @@ rb_cat_aggregate <- function(s, estimator, errorbar, n_boot, seed) {
     estimator = estimator,
     errorbar = errorbar,
     n_boot = n_boot,
-    seed = seed
+    seed = seed,
+    weights = s$weights,
+    facet_vars = s$facet_vars
   )
   agg$.cat <- factor(as.character(agg$.cat), levels = s$cat_levels)
   if (s$has_hue) {
@@ -407,8 +445,32 @@ rb_cat_aggregate <- function(s, estimator, errorbar, n_boot, seed) {
 #' bootstrap CI error bar. Returns a [reaborn_plot].
 #'
 #' @inheritParams boxplot
-#' @param estimator,errorbar,n_boot,seed Aggregation + error settings.
-#' @param units,weights Bootstrap structure / weights (units reserved).
+#' @param estimator Estimator name or function. Weights require `"mean"`.
+#' @param errorbar Interval method or `list(method, level)`. Use `NULL` for
+#'   estimates alone. The default is a 95 percent bootstrap interval.
+#' @param n_boot,seed Number of bootstrap draws and optional random seed.
+#' @param units Reserved. Leave as `NULL` with weights.
+#' @param weights A numeric column name or a numeric vector with one weight
+#'   per original observation. See Observation weights below.
+#' @section Observation weights:
+#' Use `estimator = "mean"`, `units = NULL` and `errorbar = NULL`, `"ci"` or
+#' `list("ci", level)` with a percentage from 0 to 100. Weights must be
+#' finite and nonnegative. Rows missing either value or weight are omitted
+#' together. A group with no complete pairs has no estimate. If all groups
+#' are omitted, the plot is empty. A remaining group with zero total weight
+#' raises an error. A singleton has no interval.
+#'
+#' For each group, draw rows uniformly with replacement and recompute
+#' [stats::weighted.mean()] on the paired values and weights. Zero-weight
+#' rows participate in sampling. Percentiles exclude draws with zero total
+#' weight. If none remain there is no interval. A fixed `seed` repeats the
+#' draws in R. Python uses a different random number generator.
+#' @section Computed facets:
+#' Adding [ggplot2::facet_wrap()] or [ggplot2::facet_grid()] evaluates the
+#' formula or [ggplot2::vars()] expressions on the original data frame before
+#' grouping by panel, category and hue. Each expression must return one
+#' atomic value per observation. Missing facet values form a panel, as with
+#' an explicit column. Figure-level `row` and `col` instead omit those rows.
 #' @param capsize Width of the error bar caps.
 #' @param err_kws Passed to the error bar geom.
 #' @param ... Passed to the bar geom.
@@ -419,6 +481,8 @@ rb_cat_aggregate <- function(s, estimator, errorbar, n_boot, seed) {
 #' penguins <- load_dataset("penguins")
 #' barplot(data = penguins, x = "island", y = "body_mass_g")
 #' barplot(data = penguins, x = "island", y = "body_mass_g", hue = "sex")
+#' d <- data.frame(cell = "A", value = c(0, 10), w = c(1, 9))
+#' barplot(d, "cell", "value", weights = "w", errorbar = NULL)
 #' @export
 barplot <- function(
   data = NULL,
@@ -449,7 +513,18 @@ barplot <- function(
 ) {
   .args <- c(as.list(environment()), list(...))
   .self <- sys.function()
-  s <- rb_cat_setup(data, x, y, hue, order, hue_order, orient, .facet_vars)
+  rb_check_weighted(weights, estimator, errorbar, n_boot, units)
+  s <- rb_cat_setup(
+    data,
+    x,
+    y,
+    hue,
+    order,
+    hue_order,
+    orient,
+    .facet_vars,
+    weights
+  )
   colors <- rb_cat_colors(s, palette, color, saturation)
   agg <- rb_cat_aggregate(s, estimator, errorbar, n_boot, seed)
 
@@ -498,11 +573,11 @@ barplot <- function(
       group = if (s$has_hue) .data$.hue else NULL
     )
   }
-  err_fun <- if (vert) ggplot2::geom_errorbar else ggplot2::geom_errorbarh
   # seaborn barplot sets err_kws["linewidth"] = 1.5 * lines.linewidth (points).
   p <- p +
-    err_fun(
+    ggplot2::geom_errorbar(
       err_aes,
+      orientation = if (vert) "x" else "y",
       position = dodge_w,
       width = capsize,
       colour = ek$color %||% RB_BOX_LINECOLOR,
@@ -533,7 +608,7 @@ barplot <- function(
   if (s$has_hue && !isFALSE(legend)) {
     p <- p + rb_legend_right()
   }
-  rb_cat_plot(p, .self, .args, match.call())
+  rb_cat_plot(p, .self, .args, match.call(), aggregate = TRUE)
 }
 
 #' Draw a categorical scatter with jitter
@@ -634,6 +709,8 @@ stripplot <- function(
 #' Port of `seaborn.pointplot`. Returns a [reaborn_plot].
 #'
 #' @inheritParams barplot
+#' @inheritSection barplot Observation weights
+#' @inheritSection barplot Computed facets
 #' @param markers,linestyles Marker and line styling.
 #' @param dodge Dodge points by hue.
 #' @return A `reaborn_plot`.
@@ -643,6 +720,10 @@ stripplot <- function(
 #' @examples
 #' tips <- load_dataset("tips")
 #' pointplot(data = tips, x = "time", y = "total_bill", hue = "smoker")
+#'
+#' # Compute the panel on the original rows and estimate within each panel
+#' pointplot(tips, "day", "tip", weights = "size", seed = 42) +
+#'   ggplot2::facet_wrap(ggplot2::vars(large = size >= 3))
 #'
 #' # Dodge the hue levels and add caps to the error bars
 #' pointplot(
@@ -677,7 +758,18 @@ pointplot <- function(
 ) {
   .args <- c(as.list(environment()), list(...))
   .self <- sys.function()
-  s <- rb_cat_setup(data, x, y, hue, order, hue_order, orient, .facet_vars)
+  rb_check_weighted(weights, estimator, errorbar, n_boot, units)
+  s <- rb_cat_setup(
+    data,
+    x,
+    y,
+    hue,
+    order,
+    hue_order,
+    orient,
+    .facet_vars,
+    weights
+  )
   agg <- rb_cat_aggregate(s, estimator, errorbar, n_boot, seed)
   vert <- s$orient == "v"
   if (s$has_hue) {
@@ -713,7 +805,6 @@ pointplot <- function(
     err_aes$colour <- rlang::sym(".hue")
     err_aes$group <- rlang::sym(".hue")
   }
-  err_fun <- if (vert) ggplot2::geom_errorbar else ggplot2::geom_errorbarh
   line_args <- list(pt_aes, position = pos, linewidth = rb_line_default_width())
   pt_args <- list(pt_aes, position = pos, size = rb_area_to_size(36))
   if (!s$has_hue) {
@@ -723,6 +814,7 @@ pointplot <- function(
 
   err_args <- list(
     err_aes,
+    orientation = if (vert) "x" else "y",
     position = pos,
     width = capsize,
     linewidth = .rb_lw(1.5),
@@ -732,14 +824,14 @@ pointplot <- function(
     err_args$colour <- colors
   }
   p <- ggplot2::ggplot(agg) +
-    do.call(err_fun, err_args) +
+    do.call(ggplot2::geom_errorbar, err_args) +
     do.call(ggplot2::geom_line, line_args) +
     do.call(ggplot2::geom_point, pt_args)
   if (s$has_hue) {
     p <- p + ggplot2::scale_colour_manual(values = colors, name = s$hue_name)
   }
   p <- rb_cat_finish(p, s, legend)
-  rb_cat_plot(p, .self, .args, match.call())
+  rb_cat_plot(p, .self, .args, match.call(), aggregate = TRUE)
 }
 
 #' Figure-level interface for categorical plots
@@ -756,8 +848,10 @@ pointplot <- function(
 #' @param facet_kws Reserved for compatibility.
 #' @param ... Passed to the underlying plotter.
 #' @return A `reaborn_plot`.
-#' @param units Unit grouping for bootstrap (bar/point kinds).
-#' @param weights Observation weights (bar/point kinds).
+#' @param units Reserved. Leave as `NULL` with weights.
+#' @param weights A numeric column name or vector for `kind = "bar"` or
+#'   `"point"`. Vectors must match the rows before missing facets are removed.
+#' @inheritSection barplot Observation weights
 #' @param color Single color override.
 #' @param palette Palette for the hue mapping.
 #' @examples
@@ -795,7 +889,12 @@ catplot <- function(
   facet_kws = NULL,
   ...
 ) {
-  data <- rb_drop_facet_na(data, row, col)
+  if (!is.null(weights) && !kind %in% c("bar", "point")) {
+    stop(
+      "`weights` require kind = \"bar\" or \"point\" in catplot().",
+      call. = FALSE
+    )
+  }
   fun <- switch(
     kind,
     strip = stripplot,
@@ -811,28 +910,35 @@ catplot <- function(
       kind
     ))
   )
-  args <- list(
-    data = data,
-    x = x,
-    y = y,
-    hue = hue,
-    order = order,
-    hue_order = hue_order,
-    orient = orient,
-    color = color,
-    palette = palette,
-    legend = legend,
-    .facet_vars = c(row, col),
-    ...
+  inputs <- rb_facet_inputs(data, row, col, weights, x = x, y = y, hue = hue)
+  args <- c(
+    inputs,
+    list(
+      order = order,
+      hue_order = hue_order,
+      orient = orient,
+      color = color,
+      palette = palette,
+      legend = legend,
+      .facet_vars = c(row, col),
+      ...
+    )
   )
   if (kind %in% c("bar", "point")) {
-    args$estimator <- estimator
-    args$errorbar <- errorbar
+    # Preserve the dispatcher's existing defaults for unweighted NULLs. With
+    # weights, NULL explicitly disables intervals or requests no aggregation.
+    if (is.null(weights)) {
+      args$estimator <- estimator
+      args$errorbar <- errorbar
+    } else {
+      args[c("estimator", "errorbar")] <- list(estimator, errorbar)
+    }
     args$n_boot <- n_boot
     args$seed <- seed
+    args$units <- units
   }
   p <- do.call(fun, args)
-  p <- rb_facet(p, data, row, col, col_wrap, row_order, col_order)
+  p <- rb_facet(p, inputs$data, row, col, col_wrap, row_order, col_order)
   if (!is.null(row) || !is.null(col)) {
     p <- p + rb_legend_right()
   }

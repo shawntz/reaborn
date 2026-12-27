@@ -38,7 +38,9 @@ countplot(
 
 \item{color, palette, saturation, fill}{Color controls (saturation default 0.75).}
 
-\item{stat}{\code{"count"}, \code{"percent"}, \code{"proportion"}, or \code{"probability"}.}
+\item{stat}{\code{"count"}, \code{"percent"}, \code{"proportion"}, or \code{"probability"}.
+Percentages and proportions use all counted rows in each panel as
+their denominator, across categories and hue groups.}
 
 \item{width, gap}{Box width and gap between dodged boxes.}
 
@@ -56,9 +58,20 @@ A \code{reaborn_plot}.
 \description{
 Port of \code{seaborn.countplot}. Returns a \link{reaborn_plot}.
 }
+\section{Computed facets}{
+
+Adding \code{\link[ggplot2:facet_wrap]{ggplot2::facet_wrap()}} or \code{\link[ggplot2:facet_grid]{ggplot2::facet_grid()}} evaluates the
+formula or \code{\link[ggplot2:vars]{ggplot2::vars()}} expressions on the original data frame before
+grouping by panel, category and hue. Each expression must return one
+atomic value per observation. Missing facet values form a panel, as with
+an explicit column. Figure-level \code{row} and \code{col} instead omit those rows.
+}
+
 \examples{
 penguins <- load_dataset("penguins")
 countplot(data = penguins, x = "species", hue = "sex")
+countplot(penguins, "island", stat = "percent") +
+  ggplot2::facet_wrap(~ (species == "Gentoo"))
 
 # Horizontal bars by assigning the categorical variable to y.
 tips <- load_dataset("tips")

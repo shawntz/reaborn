@@ -6,10 +6,9 @@
 \alias{reaborn-package}
 \title{reaborn: Statistical Data Visualization, the Seaborn Way}
 \description{
-reaborn is an R port of the Python seaborn library. It mirrors seaborn's
-public function API (identical names, arguments, and defaults) and produces
-visually indistinguishable plots built on ggplot2. Every reaborn plot is a
-ggplot object, so it composes with the full ggplot2 grammar of graphics.
+Create statistical graphics with functions and styling inspired by the
+Python library seaborn. Extend plots with ggplot2 layers, scales and themes.
+See \code{\link[=pointplot]{pointplot()}} and \code{\link[=lineplot]{lineplot()}} for weighted means and bootstrap intervals.
 }
 \seealso{
 Useful links:

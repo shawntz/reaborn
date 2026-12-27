@@ -1,11 +1,87 @@
-# Estimation + error intervals. Port of seaborn._statistics.EstimateAggregator
-# and seaborn.algorithms.bootstrap. Used by lineplot (and later barplot /
-# pointplot / regression) to compute a point estimate and an error interval per
-# group. NOTE: seaborn bootstraps with numpy's PCG64 RNG; R uses Mersenne-Twister,
-# so seeded bootstrap CIs are statistically equivalent but not sample-identical.
+# Shared estimation and percentile bootstrap for bar, point and line plots.
+# A fixed seed repeats R's draws. NumPy uses a different random generator.
+
+# Resolve weights separately from scalar-recyclable plot roles. Figure-level
+# plots also use this before dropping rows with missing facet values.
+rb_weight_vector <- function(data, weights, n = nrow(data)) {
+  if (is.null(weights)) {
+    return(NULL)
+  }
+  if (is.character(weights) && length(weights) == 1L) {
+    if (!weights %in% names(data)) {
+      stop(sprintf("Unknown `weights` column '%s'.", weights), call. = FALSE)
+    }
+    weights <- data[[weights]]
+  }
+  if (!is.numeric(weights) || !is.null(dim(weights))) {
+    stop("`weights` must be a numeric vector or numeric column.", call. = FALSE)
+  }
+  if (length(weights) != n || (is.data.frame(data) && n != nrow(data))) {
+    stop(
+      "`weights` length must match the number of observations.",
+      call. = FALSE
+    )
+  }
+  if (any(is.infinite(weights)) || any(weights < 0, na.rm = TRUE)) {
+    stop("`weights` must be finite and non-negative or missing.", call. = FALSE)
+  }
+  # Avoid integer overflow in the products in weighted.mean().
+  as.numeric(weights)
+}
+
+# Check options before splitting so empty and singleton groups cannot bypass
+# validation. Weighted bootstrap samples individual rows, not clusters.
+rb_check_weighted <- function(weights, estimator, errorbar, n_boot, units) {
+  if (is.null(weights)) {
+    return(invisible(NULL))
+  }
+  if (!is.null(units)) {
+    stop("`weights` cannot be combined with `units`.", call. = FALSE)
+  }
+  if (!identical(estimator, "mean")) {
+    stop("`weights` require `estimator = \"mean\"`.", call. = FALSE)
+  }
+  if (is.null(errorbar)) {
+    return(invisible(NULL))
+  }
+  if (!identical(errorbar, "ci")) {
+    if (
+      !is.list(errorbar) ||
+        length(errorbar) != 2L ||
+        !identical(errorbar[[1]], "ci")
+    ) {
+      stop(
+        "`weights` require `errorbar` to be NULL, \"ci\" or list(\"ci\", level).",
+        call. = FALSE
+      )
+    }
+    level <- errorbar[[2]]
+    if (
+      !is.numeric(level) ||
+        length(level) != 1L ||
+        !is.finite(level) ||
+        level < 0 ||
+        level > 100
+    ) {
+      stop("`errorbar` CI level must be between 0 and 100.", call. = FALSE)
+    }
+  }
+  if (
+    !is.numeric(n_boot) ||
+      length(n_boot) != 1L ||
+      !is.finite(n_boot) ||
+      n_boot < 1 ||
+      n_boot != floor(n_boot)
+  ) {
+    stop("`n_boot` must be a positive integer.", call. = FALSE)
+  }
+}
 
 # Apply a named or callable estimator to a numeric vector.
-rb_apply_estimator <- function(vals, estimator = "mean") {
+rb_apply_estimator <- function(vals, estimator = "mean", weights = NULL) {
+  if (!is.null(weights)) {
+    return(stats::weighted.mean(vals, weights))
+  }
   if (is.function(estimator)) {
     return(estimator(vals))
   }
@@ -50,7 +126,13 @@ rb_percentile_interval <- function(data, width) {
 }
 
 # Bootstrap an estimator over a vector. Returns the bootstrap distribution.
-rb_bootstrap <- function(vals, estimator = "mean", n_boot = 1000, seed = NULL) {
+rb_bootstrap <- function(
+  vals,
+  estimator = "mean",
+  n_boot = 1000,
+  seed = NULL,
+  weights = NULL
+) {
   if (!is.null(seed)) {
     set.seed(seed)
   }
@@ -61,7 +143,10 @@ rb_bootstrap <- function(vals, estimator = "mean", n_boot = 1000, seed = NULL) {
   vapply(
     seq_len(n_boot),
     function(i) {
-      rb_apply_estimator(vals[sample.int(n, n, replace = TRUE)], estimator)
+      # Resample rows uniformly, including zero-weight observations. An
+      # all-zero draw gives NaN, omitted by the percentile calculation.
+      idx <- sample.int(n, n, replace = TRUE)
+      rb_apply_estimator(vals[idx], estimator, weights[idx])
     },
     numeric(1)
   )
@@ -74,10 +159,15 @@ rb_estimate_aggregator <- function(
   estimator = "mean",
   errorbar = list("ci", 95),
   n_boot = 1000,
-  seed = NULL
+  seed = NULL,
+  weights = NULL
 ) {
-  vals <- vals[!is.na(vals)]
-  est <- rb_apply_estimator(vals, estimator)
+  if (is.null(weights)) {
+    vals <- vals[!is.na(vals)]
+  } else if (sum(weights) == 0) {
+    stop("`weights` must have a positive total in each group.", call. = FALSE)
+  }
+  est <- rb_apply_estimator(vals, estimator, weights)
   eb <- rb_parse_errorbar(errorbar)
   if (is.null(eb$method) || length(vals) <= 1L) {
     return(c(estimate = est, ymin = NA_real_, ymax = NA_real_))
@@ -98,12 +188,25 @@ rb_estimate_aggregator <- function(
     },
     pi = rb_percentile_interval(vals, eb$level),
     ci = {
-      boots <- rb_bootstrap(vals, estimator, n_boot, seed)
+      boots <- rb_bootstrap(vals, estimator, n_boot, seed, weights)
       rb_percentile_interval(boots, eb$level)
     },
     stop(sprintf("Unknown errorbar method '%s'", eb$method))
   )
   c(estimate = est, ymin = iv[1], ymax = iv[2])
+}
+
+# Interaction labels can collide when category names contain periods. Combine
+# integer codes instead, keeping NA as a level for manual ggplot facets only.
+rb_group_key <- function(df, include_na = character()) {
+  codes <- lapply(names(df), function(name) {
+    x <- df[[name]]
+    if (name %in% include_na) {
+      x <- addNA(x, ifany = TRUE)
+    }
+    as.integer(as.factor(x))
+  })
+  interaction(codes, drop = TRUE, lex.order = TRUE)
 }
 
 # Aggregate a data frame: for each unique combination of `group_cols`, compute
@@ -118,11 +221,25 @@ rb_aggregate <- function(
   estimator = "mean",
   errorbar = list("ci", 95),
   n_boot = 1000,
-  seed = NULL
+  seed = NULL,
+  weights = NULL,
+  facet_vars = character()
 ) {
   keys <- c(group_cols, pos_col)
-  key_str <- interaction(df[keys], drop = TRUE, lex.order = TRUE)
+  if (!is.null(weights)) {
+    # Omit groups with no complete pairs. A remaining all-zero group is an
+    # error, distinct from a group with no observations.
+    keep <- !is.na(weights) & !is.na(df[[value_col]])
+    weights <- weights[keep]
+    df <- df[keep, , drop = FALSE]
+  }
+  key_str <- rb_group_key(df[keys], include_na = facet_vars)
   parts <- split(seq_len(nrow(df)), key_str)
+  if (!length(parts)) {
+    out <- df[0, keys, drop = FALSE]
+    out$estimate <- out$ymin <- out$ymax <- numeric()
+    return(out)
+  }
   rows <- lapply(parts, function(idx) {
     sub <- df[idx, , drop = FALSE]
     agg <- rb_estimate_aggregator(
@@ -130,7 +247,8 @@ rb_aggregate <- function(
       estimator,
       errorbar,
       n_boot,
-      seed
+      seed,
+      weights[idx]
     )
     out <- sub[1, keys, drop = FALSE]
     out$estimate <- agg[["estimate"]]

@@ -15,14 +15,10 @@ status](https://www.r-pkg.org/badges/version/reaborn)](https://CRAN.R-project.or
 
 <!-- badges: end -->
 
-**reaborn** is an R port of Python's [seaborn](https://seaborn.pydata.org/). It
-mirrors seaborn's public function API — identical function names, argument names,
-and defaults — and renders **visually indistinguishable** plots using
-[ggplot2](https://ggplot2.tidyverse.org/). You can paste seaborn Python into R
-and get the same plot.
-
-Because every reaborn plot **is** a ggplot, you can extend it with the entire
-ggplot2 grammar of graphics — something seaborn can't do.
+**reaborn** brings familiar [seaborn](https://seaborn.pydata.org/) plotting
+functions, palettes and themes to R. It uses [ggplot2](https://ggplot2.tidyverse.org/)
+to draw the plots, so you can add layers, scales and labels. Supported arguments,
+statistical options and rendering details vary by function.
 
 ```r
 install.packages("reaborn")
@@ -36,11 +32,10 @@ Or install the development version from GitHub:
 remotes::install_github("shawntz/reaborn")
 ```
 
-## Paste seaborn Python into R
+## Using seaborn-style calls in R
 
-`library(reaborn)` installs the seaborn default theme and palette globally (like
-`sns.set_theme()`), exposes `sns.`-prefixed aliases for every function, and binds
-the Python literals `True`/`False`/`None`. So this seaborn snippet runs verbatim:
+`library(reaborn)` installs a default theme and palette globally. It also
+provides `sns.` aliases and the literals `True`, `False` and `None`.
 
 ```r
 penguins <- load_dataset("penguins")
@@ -52,7 +47,7 @@ sns.histplot(data = penguins, x = "flipper_length_mm", hue = "species",
              multiple = "stack", kde = True)
 ```
 
-Or write it idiomatically (the `sns.` prefix is optional):
+You can also omit the `sns.` prefix.
 
 ```r
 scatterplot(data = penguins, x = "bill_length_mm", y = "bill_depth_mm", hue = "species")
@@ -60,7 +55,7 @@ scatterplot(data = penguins, x = "bill_length_mm", y = "bill_depth_mm", hue = "s
 
 ## reaborn plots are ggplots
 
-Every function returns a `ggplot`, so compose freely:
+For example, add ggplot2 components to a scatter plot.
 
 ```r
 scatterplot(data = penguins, x = "bill_length_mm", y = "bill_depth_mm", hue = "species") +
@@ -69,9 +64,26 @@ scatterplot(data = penguins, x = "bill_length_mm", y = "bill_depth_mm", hue = "s
   ggplot2::labs(title = "Penguin bills")
 ```
 
-## What's implemented
+## Weighted means and computed facets (development version)
 
-The full classic seaborn function API:
+Supply a numeric column name or one weight per original row. The following
+example estimates the mean tip by day, weighting each bill by party size.
+The facet groups are computed before the estimates.
+
+```r
+tips <- load_dataset("tips")
+pointplot(tips, "day", "tip", weights = "size",
+          errorbar = list("ci", 90), seed = 42) +
+  ggplot2::facet_wrap(ggplot2::vars(large_party = size >= 3))
+```
+
+Weights work with `pointplot()`, `barplot()`, `lineplot()` and the corresponding
+`catplot()` and `relplot()` kinds. Use `estimator = "mean"` and leave `units`
+unset. Use `errorbar = NULL` for estimates alone or `"ci"` for a 95% interval.
+Each bootstrap draw samples rows uniformly with replacement and keeps values
+and weights paired. See `?pointplot` for missing values and zero weights.
+
+## What's implemented
 
 | Module | Functions |
 |---|---|
@@ -85,17 +97,11 @@ The full classic seaborn function API:
 | Palettes | `color_palette` `hls_palette` `husl_palette` `cubehelix_palette` `light_palette` `dark_palette` `diverging_palette` `blend_palette` `mpl_palette` `set_color_codes` … |
 | Theming | `set_theme` `set_style` `set_context` `axes_style` `plotting_context` `despine` `move_legend` … |
 
-## Fidelity
-
-reaborn matches seaborn by extracting ground-truth constants from a real seaborn
-install rather than approximating:
-
-- **Palettes** match seaborn's hex codes exactly.
-- **Themes** reproduce the five seaborn styles × four contexts.
-
 ## Python → R conversion notes
 
-Most seaborn calls paste over directly. The remaining edits are language-level:
+The built-in palettes and themes use values drawn from seaborn. R and Python
+use different random number generators, so bootstrap intervals can differ
+even with the same seed. Check the R help for each function's supported options.
 
 | Python | R |
 |---|---|

@@ -41,9 +41,17 @@ barplot(
 
 \item{order, hue_order}{Level orderings.}
 
-\item{estimator, errorbar, n_boot, seed}{Aggregation + error settings.}
+\item{estimator}{Estimator name or function. Weights require \code{"mean"}.}
 
-\item{units, weights}{Bootstrap structure / weights (units reserved).}
+\item{errorbar}{Interval method or \code{list(method, level)}. Use \code{NULL} for
+estimates alone. The default is a 95 percent bootstrap interval.}
+
+\item{n_boot, seed}{Number of bootstrap draws and optional random seed.}
+
+\item{units}{Reserved. Leave as \code{NULL} with weights.}
+
+\item{weights}{A numeric column name or a numeric vector with one weight
+per original observation. See Observation weights below.}
 
 \item{orient}{\code{"v"}, \code{"h"}, or \code{NULL} to infer.}
 
@@ -70,8 +78,35 @@ A \code{reaborn_plot}.
 Port of \code{seaborn.barplot}. Bar heights are an aggregate (default mean) with a
 bootstrap CI error bar. Returns a \link{reaborn_plot}.
 }
+\section{Observation weights}{
+
+Use \code{estimator = "mean"}, \code{units = NULL} and \code{errorbar = NULL}, \code{"ci"} or
+\code{list("ci", level)} with a percentage from 0 to 100. Weights must be
+finite and nonnegative. Rows missing either value or weight are omitted
+together. A group with no complete pairs has no estimate. If all groups
+are omitted, the plot is empty. A remaining group with zero total weight
+raises an error. A singleton has no interval.
+
+For each group, draw rows uniformly with replacement and recompute
+\code{\link[stats:weighted.mean]{stats::weighted.mean()}} on the paired values and weights. Zero-weight
+rows participate in sampling. Percentiles exclude draws with zero total
+weight. If none remain there is no interval. A fixed \code{seed} repeats the
+draws in R. Python uses a different random number generator.
+}
+
+\section{Computed facets}{
+
+Adding \code{\link[ggplot2:facet_wrap]{ggplot2::facet_wrap()}} or \code{\link[ggplot2:facet_grid]{ggplot2::facet_grid()}} evaluates the
+formula or \code{\link[ggplot2:vars]{ggplot2::vars()}} expressions on the original data frame before
+grouping by panel, category and hue. Each expression must return one
+atomic value per observation. Missing facet values form a panel, as with
+an explicit column. Figure-level \code{row} and \code{col} instead omit those rows.
+}
+
 \examples{
 penguins <- load_dataset("penguins")
 barplot(data = penguins, x = "island", y = "body_mass_g")
 barplot(data = penguins, x = "island", y = "body_mass_g", hue = "sex")
+d <- data.frame(cell = "A", value = c(0, 10), w = c(1, 9))
+barplot(d, "cell", "value", weights = "w", errorbar = NULL)
 }
