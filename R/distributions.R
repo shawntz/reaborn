@@ -3,6 +3,20 @@
 # computed in R via the exact scipy/numpy ports in core-density.R, then drawn
 # with geoms, so reaborn does not inherit ggplot2's different binning/bandwidth.
 
+# Resolve observation weights before complete-case filtering. Unlike scalar
+# aesthetics, a weight vector must already align with the input rows.
+rb_dist_base <- function(data, v, weights) {
+  v$data$weights <- rb_weight_vector(data, weights, nrow(v$data))
+  rb_make_base(data, v, names(v$data))
+}
+
+rb_dist_mass <- function(total) {
+  if (!is.finite(total) || total <= 0) {
+    stop("Distribution weights must have positive finite mass.", call. = FALSE)
+  }
+  total
+}
+
 # Weighted bin counts for one group on fixed edges. Underflow and overflow
 # indices fall outside the factor levels, so tapply drops those rows. Only
 # the last bin includes its right endpoint, in both one and two dimensions.
@@ -35,6 +49,9 @@
 # (common_norm) across groups.
 .rb_hist_stat <- function(counts, widths, stat, total = NULL) {
   tot <- total %||% sum(counts)
+  if (stat %in% c("density", "probability", "proportion", "percent")) {
+    rb_dist_mass(tot)
+  }
   switch(
     stat,
     count = counts,
@@ -154,8 +171,8 @@ histplot <- function(
 
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
   facet_vars <- intersect(.facet_vars %||% character(0), names(mb$base))
@@ -183,7 +200,7 @@ histplot <- function(
   widths <- diff(edges) * shrink
   mids <- edges[-length(edges)] + diff(edges) / 2
   in_range <- vals >= edges[1L] & vals <= edges[length(edges)]
-  grand_total <- sum(in_range)
+  grand_total <- if (is.null(wts)) sum(in_range) else sum(wts[in_range])
 
   # Per-group statistic, split by hue level and (for displot) facet combination.
   work <- data.frame(.val = vals, .group = groups, stringsAsFactors = FALSE)
@@ -500,8 +517,8 @@ rb_histplot_bivariate <- function(
   .facet_vars,
   ...
 ) {
-  v <- rb_assign_variables(data, x = x, y = y, weights = weights)
-  mb <- rb_make_base(data, v, c("x", "y", "weights"))
+  v <- rb_assign_variables(data, x = x, y = y)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   xv <- vd[["x"]]
   yv <- vd[["y"]]
@@ -644,6 +661,9 @@ rb_histplot_bivariate <- function(
 # form accumulates counts along both axes).
 rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
   total <- sum(counts)
+  if (stat %in% c("density", "probability", "proportion", "percent")) {
+    rb_dist_mass(total)
+  }
   z <- switch(
     stat,
     count = counts,
@@ -1348,7 +1368,12 @@ displot <- function(
   facet_kws = NULL,
   ...
 ) {
-  data <- rb_drop_facet_na(data, row, col)
+  inputs <- rb_facet_inputs(data, row, col, weights, x = x, y = y, hue = hue)
+  data <- inputs$data
+  x <- inputs$x
+  y <- inputs$y
+  hue <- inputs$hue
+  weights <- inputs$weights
   base_fun <- switch(
     kind,
     hist = histplot,
