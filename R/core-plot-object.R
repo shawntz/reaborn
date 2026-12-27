@@ -212,6 +212,76 @@ rb_panel_plot <- function(
   p
 }
 
+# Model fits and distributions have their own data frames for predictions,
+# bands and overlays. Run the original calculation once per observed panel,
+# then keep the original scales, mappings and guides across all panels.
+rb_stat_plot <- function(p, plotter, args, call) {
+  rebuild <- function(data, .facet_vars, ...) {
+    inputs <- list(...)
+    roles <- intersect(c("x", "y", "hue", "weights"), names(inputs))
+    groups <- rb_group_key(data[.facet_vars], include_na = .facet_vars)
+    # A panel with no complete rows has no fit. Drop it before calling a
+    # model or density estimator that requires a nonempty sample.
+    v <- do.call(rb_assign_variables, c(list(data = data), inputs[roles]))
+    keep <- stats::complete.cases(v$data)
+    rows <- split(which(keep), groups[keep], drop = TRUE)
+    if (!length(rows)) {
+      stop("No complete observations for the requested panels.", call. = FALSE)
+    }
+    panels <- lapply(rows, function(i) {
+      sub <- inputs
+      for (role in roles) {
+        v <- inputs[[role]]
+        if (length(v) > 1L) {
+          value <- v[i]
+          sub[[role]] <- if (is.character(value) && length(value) == 1L) {
+            I(value)
+          } else {
+            value
+          }
+        }
+      }
+      sub$data <- data[i, , drop = FALSE]
+      do.call(plotter, sub)
+    })
+
+    combine <- function(fetch) {
+      pieces <- lapply(seq_along(panels), function(i) {
+        frame <- fetch(panels[[i]])
+        if (is.null(frame)) {
+          return(NULL)
+        }
+        keys <- data[rows[[i]][1L], .facet_vars, drop = FALSE]
+        frame[.facet_vars] <- keys[rep(1L, nrow(frame)), , drop = FALSE]
+        frame
+      })
+      do.call(rbind, pieces)
+    }
+
+    out <- reaborn_plot(p, call)
+    out$data <- combine(function(panel) panel$data)
+    out$layers <- lapply(seq_along(p$layers), function(j) {
+      layer <- p$layers[[j]]
+      if (!is.data.frame(layer$data)) {
+        return(layer)
+      }
+      values <- combine(function(panel) {
+        # A histogram may lack a KDE overlay in a sparse panel.
+        if (length(panel$layers) >= j) panel$layers[[j]]$data
+      })
+      # Layers are ggproto objects shared with the original plot.
+      ggplot2::ggproto(
+        NULL,
+        layer,
+        data = values %||% layer$data[0, , drop = FALSE]
+      )
+    })
+    out
+  }
+  # A facet name may collide with a field unique to a secondary layer.
+  rb_panel_plot(p, rebuild, args, call, TRUE, reserved = names(args$data))
+}
+
 #' Add to a reaborn plot, preserving its class
 #'
 #' Ensures `reaborn_plot + <ggplot component>` stays a `reaborn_plot` so the

@@ -115,6 +115,8 @@ regplot <- function(
   y_jitter = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   v <- rb_assign_variables(data, x = x, y = y)
   df <- rb_drop_na(v$data, c("x", "y"))
   xv <- df$x
@@ -191,7 +193,7 @@ regplot <- function(
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
   p <- rb_finish_plot(p, xlab = v$names$x, ylab = v$names$y, legend = FALSE)
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 #' Plot the residuals of a linear regression
@@ -221,6 +223,8 @@ residplot <- function(
   line_kws = NULL,
   ...
 ) {
+  .args <- c(as.list(environment()), list(...))
+  .self <- sys.function()
   v <- rb_assign_variables(data, x = x, y = y)
   df <- rb_drop_na(v$data, c("x", "y"))
   fit <- stats::lm(df$y ~ stats::poly(df$x, order, raw = TRUE))
@@ -256,7 +260,7 @@ residplot <- function(
     ggplot2::scale_x_continuous(breaks = rb_mpl_breaks()) +
     ggplot2::scale_y_continuous(breaks = rb_mpl_breaks())
   p <- rb_finish_plot(p, xlab = v$names$x, ylab = "Residuals", legend = FALSE)
-  reaborn_plot(p, call = match.call())
+  rb_stat_plot(p, .self, .args, match.call())
 }
 
 #' Figure-level interface for regression plots
