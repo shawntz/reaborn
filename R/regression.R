@@ -3,6 +3,14 @@
 # bootstrap (resample -> refit -> predict on a grid -> percentile band), matching
 # seaborn, rather than ggplot2's analytic stat_smooth standard error.
 
+# Points, intervals and residual diagnostics must use the same robust model.
+.rb_robust_fit <- function(x, y) {
+  if (!requireNamespace("MASS", quietly = TRUE)) {
+    stop("A robust regression requires the 'MASS' package.", call. = FALSE)
+  }
+  MASS::rlm(y ~ x)
+}
+
 # Fit a model and predict on a grid for one (x, y) sample.
 .rb_reg_fit <- function(
   x,
@@ -27,11 +35,7 @@
     return(stats::predict(fit, data.frame(x = grid)))
   }
   if (robust) {
-    if (!requireNamespace("MASS", quietly = TRUE)) {
-      fit <- stats::lm(y ~ x)
-    } else {
-      fit <- MASS::rlm(y ~ x)
-    }
+    fit <- .rb_robust_fit(x, y)
     return(stats::predict(fit, data.frame(x = grid)))
   }
   fit <- stats::lm(y ~ stats::poly(x, order, raw = TRUE))
@@ -223,7 +227,14 @@ residplot <- function(
 ) {
   v <- rb_assign_variables(data, x = x, y = y)
   df <- rb_drop_na(v$data, c("x", "y"))
-  fit <- stats::lm(df$y ~ stats::poly(df$x, order, raw = TRUE))
+  fit <- if (robust) {
+    if (order != 1) {
+      stop("Robust residuals require `order = 1`.", call. = FALSE)
+    }
+    .rb_robust_fit(df$x, df$y)
+  } else {
+    stats::lm(df$y ~ stats::poly(df$x, order, raw = TRUE))
+  }
   resid <- stats::residuals(fit)
   rdf <- data.frame(x = df$x, resid = resid)
   col <- color %||% color_palette(.reaborn_get("palette", "deep"), 1)
