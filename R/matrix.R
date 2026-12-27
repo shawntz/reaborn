@@ -117,7 +117,7 @@ heatmap <- function(
 
   # Annotations with luminance-based text color (threshold 0.408).
   if (!is.null(annot) && !isFALSE(annot)) {
-    labels <- if (is.logical(annot)) {
+    labels <- if (is.logical(annot) && is.null(dim(annot))) {
       rb_format_value(long$value, fmt)
     } else {
       as.vector(as.matrix(annot))
@@ -242,6 +242,9 @@ clustermap <- function(
   }
   mat <- as.matrix(data)
   storage.mode(mat) <- "double"
+  # Unnamed axes still identify the original observations after clustering.
+  rownames(mat) <- rownames(mat) %||% as.character(seq_len(nrow(mat)))
+  colnames(mat) <- colnames(mat) %||% as.character(seq_len(ncol(mat)))
   if (!is.null(z_score)) {
     mat <- if (z_score == 0) t(scale(t(mat))) else scale(mat)
   }
@@ -270,9 +273,31 @@ clustermap <- function(
     )
     col_ord <- col_hc$order
   }
+  # Compute linkage on the full matrix, then use the same positional
+  # permutation for every cell-level argument, irrespective of dimnames.
+  dots <- list(...)
+  for (name in c("mask", "annot")) {
+    cells <- dots[[name]]
+    if (
+      is.null(cells) ||
+        (name == "annot" &&
+          is.logical(cells) &&
+          is.null(dim(cells)) &&
+          length(cells) == 1L)
+    ) {
+      next
+    }
+    cells <- as.matrix(cells)
+    if (!identical(dim(cells), dim(mat))) {
+      stop(
+        sprintf("`%s` must have the same dimensions as `data`.", name),
+        call. = FALSE
+      )
+    }
+    dots[[name]] <- cells[row_ord, col_ord, drop = FALSE]
+  }
   mat <- mat[row_ord, col_ord, drop = FALSE]
-
-  hm <- heatmap(mat, cmap = cmap, cbar = FALSE, ...)
+  hm <- do.call(heatmap, c(list(data = mat, cmap = cmap, cbar = FALSE), dots))
 
   blank <- ggplot2::theme_void()
   col_dendro <- if (!is.null(col_hc)) {
@@ -295,6 +320,10 @@ clustermap <- function(
   }
   row_dendro <- if (!is.null(row_hc)) {
     seg <- ggdendro::dendro_data(row_hc)$segments
+    # heatmap() displays the first row at the top. Reflect both endpoints
+    # in the same coordinates before mapping the tree's leaf axis to y.
+    seg$x <- nrow(mat) + 1 - seg$x
+    seg$xend <- nrow(mat) + 1 - seg$xend
     ggplot2::ggplot(seg) +
       ggplot2::geom_segment(
         ggplot2::aes(

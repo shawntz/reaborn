@@ -34,11 +34,18 @@ rb_categorical_order <- function(x, order = NULL) {
   as.character(u)
 }
 
+# A bare string refers to a column. I("label") explicitly requests a
+# constant, even if the supplied data contains a column named "label".
+rb_is_column_ref <- function(x) {
+  is.character(x) && length(x) == 1L && !inherits(x, "AsIs")
+}
+
 #' Assign plot variables from data + role references
 #'
 #' @param data A data frame, or `NULL` when passing vectors directly.
-#' @param ... Named role assignments (`x=`, `y=`, `hue=`, ...). Each value is
-#'   either a length-1 column name found in `data`, or a vector of values.
+#' @param ... Named role assignments (`x=`, `y=`, `hue=`, ...). A single
+#'   string names a column in `data`. Use `I("label")` for a literal string.
+#'   Other scalars are repeated. Vectors must match the observation count.
 #' @return A list with `data` (tidy frame, columns named by role), `names`
 #'   (role -> original variable name), and `types` (role -> variable type).
 #' @keywords internal
@@ -50,34 +57,45 @@ rb_assign_variables <- function(data = NULL, ...) {
   names_map <- list()
   for (role in names(vars)) {
     v <- vars[[role]]
-    if (
-      is.character(v) && length(v) == 1L && !is.null(data) && v %in% names(data)
-    ) {
+    if (rb_is_column_ref(v)) {
+      if (!v %in% names(data)) {
+        stop(
+          sprintf(
+            "Unknown column '%s' for `%s`. Use I() for a literal string.",
+            v,
+            role
+          ),
+          call. = FALSE
+        )
+      }
       cols[[role]] <- data[[v]]
       names_map[[role]] <- v
-    } else if (is.character(v) && length(v) == 1L && is.null(data)) {
-      # A bare string with no data frame is treated as a literal constant label,
-      # but more commonly this is a user error; surface it clearly.
-      stop(sprintf(
-        "Variable '%s' = '%s' given but no `data` to look it up in",
-        role,
-        v
-      ))
     } else {
-      cols[[role]] <- v
-      names_map[[role]] <- if (!is.null(names(vars)) && nzchar(role)) {
-        role
-      } else {
-        NULL
+      if (is.character(v) && inherits(v, "AsIs")) {
+        v <- as.character(v)
       }
+      cols[[role]] <- v
+      names_map[[role]] <- role
     }
   }
 
-  # Recycle scalars and assemble a tidy frame with role-named columns.
-  n <- max(vapply(cols, length, integer(1)), 0L)
+  # Only constants may be recycled. as.data.frame() would also recycle
+  # shorter vectors whenever their length divides the observation count.
+  n <- if (is.data.frame(data)) nrow(data) else max(lengths(cols), 0L)
   for (role in names(cols)) {
-    if (length(cols[[role]]) == 1L && n > 1L) {
+    size <- length(cols[[role]])
+    if (size == 1L && n != 1L) {
       cols[[role]] <- rep(cols[[role]], n)
+    } else if (size != n) {
+      stop(
+        sprintf(
+          "`%s` has length %d, expected %d observations or a scalar.",
+          role,
+          size,
+          n
+        ),
+        call. = FALSE
+      )
     }
   }
   df <- if (length(cols)) {

@@ -387,6 +387,12 @@ lineplot <- function(
     if (identical(err_style, "band")) {
       if (isTRUE(hue_m$mapped)) {
         interval$fill <- rlang::sym(".hue")
+        # Match the line palette, limits and normalization without adding
+        # a duplicate guide or changing the original colour scale.
+        fill_scale <- hue_m$scale$clone()
+        fill_scale$aesthetics <- "fill"
+        fill_scale$guide <- "none"
+        p <- p + fill_scale
       }
       band_args <- list(
         mapping = interval,
@@ -423,18 +429,6 @@ lineplot <- function(
   # Scales.
   if (isTRUE(hue_m$mapped)) {
     p <- p + hue_m$scale
-    if (
-      hue_m$type == "categorical" && aggregate && identical(err_style, "band")
-    ) {
-      p <- p +
-        ggplot2::scale_fill_manual(
-          values = stats::setNames(
-            rb_categorical_colors(length(hue_m$levels), palette),
-            hue_m$levels
-          ),
-          guide = "none"
-        )
-    }
   }
   if (isTRUE(size_m$mapped)) {
     p <- p + size_m$scale
@@ -538,11 +532,14 @@ relplot <- function(
     row,
     col,
     weights,
+    row_order = row_order,
+    col_order = col_order,
     x = x,
     y = y,
     hue = hue,
     size = size,
-    style = style
+    style = style,
+    units = if (kind == "line") units
   )
   common <- c(
     inputs,
@@ -559,12 +556,12 @@ relplot <- function(
     )
   )
   if (kind == "line") {
-    common$units <- units
     common$markers <- markers %||% FALSE
     common$dashes <- dashes %||% TRUE
     common$.facet_vars <- c(row, col)
     p <- do.call(lineplot, common)
   } else if (kind == "scatter") {
+    common$units <- NULL
     common$markers <- markers %||% TRUE
     p <- do.call(scatterplot, common)
   } else {
@@ -593,25 +590,44 @@ rb_drop_facet_na <- function(data, row = NULL, col = NULL) {
 
 # Apply the very same mask to all row-aligned vectors. Validate weights on
 # the original rows: a shorter vector must not fit by accident after dropping.
-rb_facet_inputs <- function(data, row, col, weights = NULL, ...) {
+rb_facet_inputs <- function(
+  data,
+  row,
+  col,
+  weights = NULL,
+  ...,
+  row_order = NULL,
+  col_order = NULL
+) {
   inputs <- list(data = data, ...)
   inputs$weights <- weights
   if (!is.data.frame(data)) {
     return(inputs)
   }
-  vars <- Filter(
-    function(v) is.character(v) && length(v) == 1L && v %in% names(data),
-    list(row, col)
-  )
-  if (!length(vars)) {
-    return(inputs)
-  }
+  # A subset of levels selects the observations that participate in the
+  # figure, including shared statistics such as histogram denominators.
+  vars <- list(row = row, col = col)
+  orders <- list(row = row_order, col = col_order)
   keep <- rep(TRUE, nrow(data))
-  for (v in vars) {
-    keep <- keep & !is.na(data[[v]])
+  for (axis in names(vars)) {
+    v <- vars[[axis]]
+    if (is.null(v)) {
+      next
+    }
+    if (!rlang::is_string(v) || !v %in% names(data)) {
+      stop(sprintf("`%s` must name a column of `data`.", axis), call. = FALSE)
+    }
+    values <- data[[v]]
+    keep <- keep & !is.na(values)
+    if (!is.null(orders[[axis]])) {
+      keep <- keep & as.character(values) %in% as.character(orders[[axis]])
+    }
   }
   if (all(keep)) {
     return(inputs)
+  }
+  if (!any(keep)) {
+    stop("No observations match the requested facet levels.", call. = FALSE)
   }
   inputs$weights <- rb_weight_vector(data, weights)
   inputs$data <- data[keep, , drop = FALSE]
@@ -626,7 +642,10 @@ rb_facet_inputs <- function(data, row, col, weights = NULL, ...) {
         call. = FALSE
       )
     }
-    inputs[[role]] <- v[keep]
+    retained <- v[keep]
+    # A row-aligned vector can become a single string after filtering.
+    # Keep it distinguishable from a column reference at assignment time.
+    inputs[[role]] <- if (rb_is_column_ref(retained)) I(retained) else retained
   }
   inputs
 }
@@ -656,7 +675,15 @@ rb_facet <- function(
         return(p)
       }
       lv <- rb_categorical_order(data[[var]], order)
-      p$data[[var]] <- factor(as.character(p$data[[var]]), levels = lv)
+      ordered <- function(x) factor(as.character(x), levels = lv)
+      p$data[[var]] <- ordered(p$data[[var]])
+      # ggplot2 combines plot and layer data to determine the layout. A
+      # character facet in a secondary layer would reset the factor order.
+      for (layer in p$layers) {
+        if (is.data.frame(layer$data) && var %in% names(layer$data)) {
+          layer$data[[var]] <- ordered(layer$data[[var]])
+        }
+      }
       p
     }
     p <- relevel(p, col, col_order)

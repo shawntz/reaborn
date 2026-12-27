@@ -2,6 +2,38 @@
 # compose several reaborn plots with patchwork, mirroring seaborn's JointGrid /
 # PairGrid figure-level layouts.
 
+# Fix categorical palette slots before children drop different incomplete
+# rows. Factor levels survive subsetting even if a whole group disappears.
+.rb_grid_hue <- function(data, hue) {
+  if (is.null(hue)) {
+    return(NULL)
+  }
+  v <- rb_assign_variables(data, hue = hue)
+  if (v$types$hue != "categorical") {
+    return(hue)
+  }
+  values <- v$data$hue
+  factor(as.character(values), levels = rb_categorical_order(values))
+}
+
+# Keep the same hue levels for points, fitted curves and bootstrap intervals.
+# lmplot expects column names, so resolve vector inputs to a shared frame first.
+.rb_grid_regplot <- function(data, x, y, hue, palette, color = NULL, ...) {
+  if (is.null(hue)) {
+    return(regplot(data = data, x = x, y = y, color = color, ...))
+  }
+  v <- rb_assign_variables(data, x = x, y = y, hue = hue)
+  model <- lmplot(
+    data = rb_drop_na(v$data, "hue"),
+    x = "x",
+    y = "y",
+    hue = "hue",
+    palette = palette,
+    ...
+  )
+  model + ggplot2::labs(x = v$names$x, y = v$names$y)
+}
+
 # Strip a marginal plot down to a clean density/histogram strip (no axis titles,
 # ticks, or background) aligned to the joint axes.
 .rb_marginal_theme <- function(axis = "x") {
@@ -66,6 +98,7 @@ jointplot <- function(
   if (!requireNamespace("patchwork", quietly = TRUE)) {
     stop("jointplot() requires the 'patchwork' package.")
   }
+  hue <- .rb_grid_hue(data, hue)
   main <- switch(
     kind,
     scatter = scatterplot(
@@ -78,8 +111,8 @@ jointplot <- function(
       ...
     ),
     kde = kdeplot(data = data, x = x, y = y, hue = hue, palette = palette, ...),
-    reg = regplot(data = data, x = x, y = y, color = color, ...),
-    hist = histplot(data = data, x = x, y = y, ...),
+    reg = .rb_grid_regplot(data, x, y, hue, palette, color, ...),
+    hist = histplot(data = data, x = x, y = y, hue = hue, ...),
     hex = scatterplot(data = data, x = x, y = y, legend = FALSE),
     scatterplot(data = data, x = x, y = y, hue = hue, legend = FALSE)
   )
@@ -87,10 +120,12 @@ jointplot <- function(
 
   marg_kind <- if (kind %in% c("kde")) "kde" else "hist"
   mfun <- if (marg_kind == "kde") kdeplot else histplot
+  hue_order <- list(...)[["hue_order"]]
   top <- mfun(
     data = data,
     x = x,
     hue = hue,
+    hue_order = hue_order,
     palette = palette,
     legend = FALSE
   ) +
@@ -99,6 +134,7 @@ jointplot <- function(
     data = data,
     y = y,
     hue = hue,
+    hue_order = hue_order,
     palette = palette,
     legend = FALSE
   ) +
@@ -165,6 +201,7 @@ pairplot <- function(
   if (is.null(vars)) {
     vars <- names(data)[vapply(data, is.numeric, logical(1))]
   }
+  hue <- .rb_grid_hue(data, hue)
   if (identical(diag_kind, "auto")) {
     diag_kind <- if (is.null(hue)) "hist" else "kde"
   }
@@ -194,7 +231,7 @@ pairplot <- function(
           )
         }
       } else if (kind == "reg") {
-        pl <- regplot(data = data, x = xj, y = yi)
+        pl <- .rb_grid_regplot(data, xj, yi, hue, palette)
       } else {
         pl <- scatterplot(
           data = data,
