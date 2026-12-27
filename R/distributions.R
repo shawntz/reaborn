@@ -1158,10 +1158,11 @@ ecdfplot <- function(
   .self <- sys.function()
   horizontal <- is.null(x) && !is.null(y)
   vvar <- if (horizontal) y else x
-  v <- rb_assign_variables(data, val = vvar, hue = hue, weights = weights)
-  mb <- rb_make_base(data, v, c("val", "hue", "weights"))
+  v <- rb_assign_variables(data, val = vvar, hue = hue)
+  mb <- rb_dist_base(data, v, weights)
   vd <- mb$vd
   vals <- vd[["val"]]
+  wts <- vd[["weights"]] %||% rep(1, length(vals))
 
   hue_present <- "hue" %in% names(vd)
   if (hue_present) {
@@ -1190,23 +1191,18 @@ ecdfplot <- function(
       for (fv in facet_vars) {
         sel <- sel & as.character(work[[fv]]) == as.character(combos[i, fv])
       }
-      gx <- sort(work$.val[sel])
-      n <- length(gx)
-      if (!n) {
+      # Sort observation indices so each jump carries its original weight.
+      idx <- which(sel)
+      if (!length(idx)) {
         return(NULL)
       }
-      yy <- seq_len(n) / n
-      if (stat == "count") {
-        yy <- seq_len(n)
-      } else if (stat == "percent") {
-        yy <- yy * 100
-      }
-      top <- if (stat == "count") {
-        n
-      } else if (stat == "percent") {
-        100
-      } else {
-        1
+      idx <- idx[order(work$.val[idx])]
+      gx <- work$.val[idx]
+      yy <- cumsum(wts[idx])
+      total <- rb_dist_mass(yy[length(yy)])
+      top <- switch(stat, count = total, percent = 100, 1)
+      if (stat != "count") {
+        yy <- yy / total * top
       }
       if (complementary) {
         yy <- top - yy
@@ -1244,7 +1240,9 @@ ecdfplot <- function(
   p <- ggplot2::ggplot(curves) +
     ggplot2::geom_step(
       aes_step,
-      direction = "hv",
+      # Keep the path ordered by the observed variable in both orientations.
+      orientation = if (horizontal) "y" else "x",
+      direction = if (horizontal) "vh" else "hv",
       linewidth = rb_line_default_width(),
       show.legend = hue_present,
       ...
@@ -1429,9 +1427,7 @@ displot <- function(
     .facet_vars = c(row, col),
     ...
   )
-  if (kind != "ecdf") {
-    args$weights <- weights
-  }
+  args$weights <- weights
   p <- do.call(base_fun, args)
   p <- rb_facet(p, data, row, col, col_wrap, row_order, col_order)
   if (!is.null(row) || !is.null(col)) {
