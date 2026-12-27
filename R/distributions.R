@@ -700,10 +700,20 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 
 #' Plot a univariate or bivariate kernel density estimate
 #'
-#' Port of `seaborn.kdeplot`. The KDE matches `scipy.stats.gaussian_kde` exactly.
-#' Returns a [reaborn_plot].
+#' Estimate a distribution with Gaussian kernels. Returns a [reaborn_plot].
+#'
+#' Weighted estimates use the weighted sample covariance and effective sample
+#' size to select the bandwidth. With `common_norm = TRUE`, each group's share
+#' of the total weight scales its density or cumulative curve. With
+#' `common_norm = FALSE`, each group is normalized independently.
 #'
 #' @inheritParams histplot
+#' @param weights A column name or numeric vector with one weight per original
+#'   observation. Weights must be finite and nonnegative. Missing observations
+#'   and weights are omitted together. Each group needs positive total weight
+#'   and positive variance in every direction. Weighted estimates require
+#'   `multiple = "layer"`. Weighted bivariate estimates do not support
+#'   `cumulative = TRUE`, clipping, or facets.
 #' @param fill Fill under the density curve (default `FALSE`).
 #' @param multiple `"layer"`, `"stack"`, or `"fill"`.
 #' @param common_norm,common_grid Share normalization / evaluation grid across
@@ -720,6 +730,7 @@ rb_hist_stat_2d <- function(counts, area, stat, cumulative = FALSE) {
 #' @param .facet_vars Internal; facet columns forwarded by the figure-level dispatchers (catplot/displot/relplot). Not intended for direct use.
 #' @examples
 #' penguins <- load_dataset("penguins")
+#' kdeplot(x = c(0, 2, 6), weights = c(8, 1, 1))
 #' kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", fill = TRUE)
 #' kdeplot(data = penguins, x = "flipper_length_mm", hue = "species", multiple = "stack")
 #' @export
