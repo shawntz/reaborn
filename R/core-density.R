@@ -15,6 +15,44 @@
   n^(-1 / (d + 4))
 }
 
+# Use the same kernel probabilities for the unbiased covariance, effective
+# sample size, and Gaussian mixture in either dimension.
+rb_kde_fit <- function(values, weights, bw_method, bw_adjust) {
+  values <- as.matrix(values)
+  d <- ncol(values)
+  n <- nrow(values)
+  if (is.null(weights)) {
+    w <- rep(1 / n, n)
+    covariance <- stats::cov(values)
+    neff <- n
+  } else {
+    if (
+      !identical(bw_method, "scott") &&
+        !identical(bw_method, "silverman") &&
+        !(is.numeric(bw_method) &&
+          length(bw_method) == 1L &&
+          is.finite(bw_method) &&
+          bw_method > 0)
+    ) {
+      stop(
+        "Weighted KDE needs a positive bandwidth factor, scott or silverman.",
+        call. = FALSE
+      )
+    }
+    w <- weights / rb_dist_mass(sum(weights))
+    neff <- 1 / sum(w^2)
+    if (sum(w > 0) <= d || neff <= 1) {
+      stop("Too few positive weights to estimate a KDE.", call. = FALSE)
+    }
+    covariance <- stats::cov.wt(values, wt = w)$cov
+    if (any(!is.finite(covariance)) || qr(covariance)$rank < d) {
+      stop("KDE weights give a singular covariance.", call. = FALSE)
+    }
+  }
+  factor <- .rb_kde_factor(neff, d, bw_method) * bw_adjust
+  list(w = w, H = factor^2 * covariance)
+}
+
 #' Univariate Gaussian KDE matching scipy.stats.gaussian_kde
 #'
 #' @param x Numeric data.
@@ -37,26 +75,22 @@ rb_gaussian_kde <- function(
   weights = NULL,
   cumulative = FALSE
 ) {
-  x <- x[!is.na(x)]
+  keep <- !is.na(x)
+  if (!is.null(weights)) {
+    keep <- keep & !is.na(weights)
+    weights <- weights[keep]
+  }
+  x <- x[keep]
   n <- length(x)
   # scipy.gaussian_kde requires >= 2 points (needs a finite variance); callers
   # skip empty/singleton groups, but bail out gracefully as a backstop so an
   # empty subset never reaches seq() with non-finite bounds.
-  if (n < 2) {
+  if (n < 2 && is.null(weights)) {
     return(list(x = numeric(0), y = numeric(0), bw = NA_real_))
   }
-  w <- if (is.null(weights)) rep(1 / n, n) else weights / sum(weights)
-  # scipy uses the (weighted) sample covariance with bias correction.
-  if (is.null(weights)) {
-    data_var <- stats::var(x) # ddof = 1
-  } else {
-    mu <- sum(w * x)
-    neff <- 1 / sum(w^2)
-    data_var <- sum(w * (x - mu)^2) * neff / (neff - 1)
-  }
-  factor <- .rb_kde_factor(n, 1, bw_method) * bw_adjust
-  covariance <- factor^2 * data_var
-  bw <- sqrt(covariance)
+  fit <- rb_kde_fit(x, weights, bw_method, bw_adjust)
+  w <- fit$w
+  bw <- sqrt(fit$H[1, 1])
 
   lo <- min(x) - bw * cut
   hi <- max(x) + bw * cut
