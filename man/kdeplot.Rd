@@ -57,7 +57,10 @@ hue groups.}
 
 \item{log_scale}{Reserved for compatibility.}
 
-\item{levels, thresh}{Bivariate contour levels and density threshold.}
+\item{levels, thresh}{Bivariate contour levels and density threshold.
+Manual ggplot2 facets are supported for univariate curves. Adding facets
+to bivariate contours raises an error because the contour breaks depend
+on the fitted surface.}
 
 \item{gridsize, cut, clip}{KDE grid controls.}
 

@@ -167,6 +167,121 @@ rb_facet_layers <- function(data, params) {
   })
 }
 
+# Re-run a plotter with the panel keys it uses for figure-level grouping.
+# For grid margins, expand observation vectors with the same row index as data.
+rb_panel_plot <- function(
+  p,
+  plotter,
+  args,
+  call,
+  aggregate,
+  reserved,
+  roles = c("x", "y", "hue", "weights")
+) {
+  p <- reaborn_plot(p, call = call)
+  reserved <- c(names(p$data), reserved)
+  attr(p, "rb_refacet") <- function(facet, vars) {
+    # Removing all panel keys restores the original draw, including its CI.
+    if (!length(vars)) {
+      return(list(plot = p, facet = facet))
+    }
+    prepared <- rb_prepare_facets(facet, vars, args$data, reserved, aggregate)
+    if (!all(prepared$vars %in% names(prepared$data))) {
+      stop("Cannot evaluate facet on the original observations.", call. = FALSE)
+    }
+    if (!is.null(prepared$index)) {
+      for (role in roles) {
+        v <- args[[role]]
+        if (length(v) > 1L || (role == "weights" && is.numeric(v))) {
+          args[[role]] <- v[prepared$index]
+        }
+      }
+    }
+    args$data <- prepared$data
+    args$.facet_vars <- unique(c(args$.facet_vars, prepared$vars))
+    plot <- do.call(plotter, args)
+    if (!is.null(args$weights) && !nrow(plot$data)) {
+      plot <- plot +
+        ggplot2::geom_blank(
+          data = unique(args$data[args$.facet_vars]),
+          inherit.aes = FALSE
+        )
+    }
+    list(plot = plot, facet = prepared$facet)
+  }
+  p
+}
+
+# Model fits and distributions have their own data frames for predictions,
+# bands and overlays. Run the original calculation once per observed panel,
+# then keep the original scales, mappings and guides across all panels.
+rb_stat_plot <- function(p, plotter, args, call) {
+  rebuild <- function(data, .facet_vars, ...) {
+    inputs <- list(...)
+    roles <- intersect(c("x", "y", "hue", "weights"), names(inputs))
+    groups <- rb_group_key(data[.facet_vars], include_na = .facet_vars)
+    # A panel with no complete rows has no fit. Drop it before calling a
+    # model or density estimator that requires a nonempty sample.
+    v <- do.call(rb_assign_variables, c(list(data = data), inputs[roles]))
+    keep <- stats::complete.cases(v$data)
+    rows <- split(which(keep), groups[keep], drop = TRUE)
+    if (!length(rows)) {
+      stop("No complete observations for the requested panels.", call. = FALSE)
+    }
+    panels <- lapply(rows, function(i) {
+      sub <- inputs
+      for (role in roles) {
+        v <- inputs[[role]]
+        if (length(v) > 1L) {
+          value <- v[i]
+          sub[[role]] <- if (is.character(value) && length(value) == 1L) {
+            I(value)
+          } else {
+            value
+          }
+        }
+      }
+      sub$data <- data[i, , drop = FALSE]
+      do.call(plotter, sub)
+    })
+
+    combine <- function(fetch) {
+      pieces <- lapply(seq_along(panels), function(i) {
+        frame <- fetch(panels[[i]])
+        if (is.null(frame)) {
+          return(NULL)
+        }
+        keys <- data[rows[[i]][1L], .facet_vars, drop = FALSE]
+        frame[.facet_vars] <- keys[rep(1L, nrow(frame)), , drop = FALSE]
+        frame
+      })
+      do.call(rbind, pieces)
+    }
+
+    out <- reaborn_plot(p, call)
+    out$data <- combine(function(panel) panel$data)
+    out$layers <- lapply(seq_along(p$layers), function(j) {
+      layer <- p$layers[[j]]
+      if (!is.data.frame(layer$data)) {
+        return(layer)
+      }
+      values <- combine(function(panel) {
+        # A histogram may lack a KDE overlay in a sparse panel.
+        if (length(panel$layers) >= j) panel$layers[[j]]$data
+      })
+      # Layers are ggproto objects shared with the original plot.
+      ggplot2::ggproto(
+        NULL,
+        layer,
+        data = values %||% layer$data[0, , drop = FALSE]
+      )
+    })
+    out
+  }
+  # A facet name may collide with a field unique to a secondary layer.
+  rb_panel_plot(p, rebuild, args, call, TRUE, reserved = names(args$data))
+}
+
 #' Add to a reaborn plot, preserving its class
 #'
 #' Ensures `reaborn_plot + <ggplot component>` stays a `reaborn_plot` so the
@@ -186,21 +301,31 @@ rb_facet_layers <- function(data, params) {
 #' @export
 "+.reaborn_plot" <- function(e1, e2) {
   refacet <- attr(e1, "rb_refacet")
-  if (!is.null(refacet) && inherits(e2, "Facet")) {
-    vars <- rb_facet_vars(e2)
-    if (length(vars)) {
-      result <- refacet(e2, vars)
-      rebuilt <- result$plot
-      # The rebuild carries a fresh hook; drop it so replaying components and
-      # applying the user's facet compose as ordinary ggplot additions. Keep the
-      # original seaborn-style call rather than the do.call() the hook used.
-      attr(rebuilt, "rb_refacet") <- NULL
-      attr(rebuilt, "reaborn_call") <- attr(e1, "reaborn_call")
-      for (comp in attr(e1, "rb_pending") %||% list()) {
-        rebuilt <- rebuilt + comp
-      }
-      return(rebuilt + result$facet)
+  # ggplot2 adds list elements internally, bypassing this method. Replay
+  # plain lists here so nested facets also rebuild from the original rows.
+  # Classed objects such as labels and themes must remain single components.
+  if (!is.null(refacet) && is.list(e2) && !is.object(e2)) {
+    for (component in e2) {
+      e1 <- e1 + component
     }
+    return(e1)
+  }
+  if (!is.null(refacet) && inherits(e2, "Facet")) {
+    result <- refacet(e2, rb_facet_vars(e2))
+    rebuilt <- result$plot
+    # Replay additions once, skipping all superseded facets. Disable the
+    # hook during replay so adding the prepared facet cannot recurse.
+    attr(rebuilt, "rb_refacet") <- NULL
+    pending <- attr(e1, "rb_pending")
+    for (comp in pending) {
+      rebuilt <- rebuilt + comp
+    }
+    res <- rebuilt + result$facet
+    # A later replacement needs the original rows, not the previous groups.
+    attr(res, "rb_refacet") <- refacet
+    attr(res, "rb_pending") <- pending
+    attr(res, "reaborn_call") <- attr(e1, "reaborn_call")
+    return(res)
   }
   res <- NextMethod()
   if (inherits(res, "ggplot") && !inherits(res, "reaborn_plot")) {
