@@ -53,3 +53,35 @@ test_that("removing a facet restores the original bootstrap draw", {
   q <- p + ggplot2::facet_wrap(~f) + ggplot2::facet_null()
   expect_identical(q$data, p$data)
 })
+
+test_that("facets nested in lists rebuild in order and keep other components", {
+  d <- data.frame(
+    g = "x",
+    site = c("A", "A", "B", "C", "C", "C"),
+    value = c(1, 3, 4, 8, 11, 13)
+  )
+  p <- pointplot(d, "g", "value", errorbar = NULL)
+  raw <- ggplot2::geom_point(
+    ggplot2::aes(g, value),
+    data = d,
+    inherit.aes = FALSE
+  )
+  q <- p + list(ggplot2::labs(title = "Sites"), raw, ggplot2::facet_wrap(~site))
+  expect_equal(ggplot2::get_layer_data(q, 3)$y, c(2, 4, 32 / 3))
+
+  replaced <- q +
+    list(
+      ggplot2::scale_x_discrete(labels = "Group"),
+      list(ggplot2::facet_wrap(~ (site == "A")), ggplot2::theme_bw())
+    )
+  b <- ggplot2::ggplot_build(replaced)
+  expect_equal(b$data[[3]]$y, c(9, 2))
+  expect_equal(nrow(b$data[[4]]), nrow(d))
+  expect_identical(replaced$labels$title, "Sites")
+  expect_equal(b$layout$panel_scales_x[[1]]$get_labels(), "Group")
+
+  removed <- replaced + list(ggplot2::facet_null())
+  expect_equal(ggplot2::get_layer_data(removed, 3)$y, 40 / 6)
+  expect_length(removed$layers, 4L)
+  expect_identical(attr(removed, "reaborn_call"), attr(p, "reaborn_call"))
+})

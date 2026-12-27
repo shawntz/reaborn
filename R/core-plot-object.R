@@ -186,6 +186,15 @@ rb_facet_layers <- function(data, params) {
 #' @export
 "+.reaborn_plot" <- function(e1, e2) {
   refacet <- attr(e1, "rb_refacet")
+  # ggplot2 adds list elements internally, bypassing this method. Replay
+  # plain lists here so nested facets also rebuild from the original rows.
+  # Classed objects such as labels and themes must remain single components.
+  if (!is.null(refacet) && is.list(e2) && !is.object(e2)) {
+    for (component in e2) {
+      e1 <- e1 + component
+    }
+    return(e1)
+  }
   if (!is.null(refacet) && inherits(e2, "Facet")) {
     result <- refacet(e2, rb_facet_vars(e2))
     rebuilt <- result$plot
