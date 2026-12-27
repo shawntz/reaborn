@@ -62,6 +62,11 @@
 #'
 #' @inheritParams boxplot
 #' @param inner `"box"`, `"quart"`, `"stick"`, `"point"`, or `NULL`.
+#'   Quartile marks cross the violin at the 25th, 50th and 75th percentiles.
+#'   Sticks mark individual observations. Both extend to the polygon edges
+#'   interpolated at that value, within the group's own half for split violins.
+#'   Groups with fewer than two distinct values have no estimable width
+#'   and are omitted. At least one group must have a density.
 #' @param split Draw split violins for two hue levels.
 #' @param cut,gridsize,bw_method,bw_adjust KDE controls.
 #' @param density_norm `"area"`, `"count"`, or `"width"`.
@@ -76,6 +81,8 @@
 #' tips <- load_dataset("tips")
 #' violinplot(data = tips, x = "day", y = "total_bill")
 #' violinplot(data = tips, x = "day", y = "total_bill", hue = "sex", split = TRUE)
+#' violinplot(tips, "day", "total_bill", inner = "quart")
+#' violinplot(tips, "total_bill", "day", inner = "stick")
 #' @export
 violinplot <- function(
   data = NULL,
@@ -119,7 +126,7 @@ violinplot <- function(
   # KDE per group + density normalization.
   for (i in seq_along(groups)) {
     g <- groups[[i]]
-    if (length(g$vals) < 2) {
+    if (length(unique(g$vals)) < 2L) {
       groups[[i]]$kde <- NULL
       next
     }
@@ -133,6 +140,12 @@ violinplot <- function(
     groups[[i]]$n <- length(g$vals)
   }
   valid <- Filter(function(g) !is.null(g$kde), groups)
+  if (!length(valid)) {
+    stop(
+      "A violin requires a group with at least two distinct values.",
+      call. = FALSE
+    )
+  }
   max_dens <- max(vapply(valid, function(g) max(g$kde$y), numeric(1)))
   max_n <- max(vapply(valid, function(g) g$n, numeric(1)))
 
@@ -156,18 +169,19 @@ violinplot <- function(
     w <- dens * scale
     grid <- g$kde$x
     is_split <- isTRUE(split) && s$has_hue && length(s$hue_levels) == 2
+    # The polygon and its crossbars share the same two boundary curves.
+    # A split has one flat edge at the group's position.
+    pos_lo <- g$pos - w
+    pos_hi <- g$pos + w
     if (is_split) {
-      side <- if (g$hue_idx == 1) -1 else 1
-      pos_lo <- if (side < 0) g$pos - w else rep(g$pos, length(w))
-      pos_hi <- if (side < 0) rep(g$pos, length(w)) else g$pos + w
-      px <- c(g$pos + 0 * w, rev(g$pos + side * w))
-      py <- c(grid, rev(grid))
-      # adjust to center the pair at the category
-      px <- c(rep(g$pos, length(w)), rev(g$pos + side * w))
-    } else {
-      px <- c(g$pos - w, rev(g$pos + w))
-      py <- c(grid, rev(grid))
+      if (g$hue_idx == 1) {
+        pos_hi[] <- g$pos
+      } else {
+        pos_lo[] <- g$pos
+      }
     }
+    px <- c(pos_lo, rev(pos_hi))
+    py <- c(grid, rev(grid))
     polys[[pi]] <- .rb_attach_facets(
       data.frame(
         id = pi,
@@ -189,12 +203,14 @@ violinplot <- function(
       if (inner == "box") {
         inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
           pos = g$pos,
+          end = g$pos,
           ylo = q[1],
           yhi = q[3],
           lw = "thick"
         ))
         inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
           pos = g$pos,
+          end = g$pos,
           ylo = lo,
           yhi = hi,
           lw = "thin"
@@ -203,26 +219,15 @@ violinplot <- function(
           pos = g$pos,
           y = q[2]
         ))
-      } else if (inner == "quart") {
-        for (qq in q) {
-          inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
-            pos = g$pos,
-            ylo = qq,
-            yhi = qq,
-            lw = "quart",
-            xmin = g$pos - max(w),
-            xmax = g$pos + max(w)
-          ))
-        }
-      } else if (inner == "stick") {
-        for (vv in g$vals) {
-          inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
-            pos = g$pos,
-            ylo = vv,
-            yhi = vv,
-            lw = "stick"
-          ))
-        }
+      } else if (inner %in% c("quart", "stick")) {
+        at <- if (inner == "quart") q else g$vals
+        inner_segs[[length(inner_segs) + 1]] <- af(data.frame(
+          pos = stats::approx(grid, pos_lo, at)$y,
+          end = stats::approx(grid, pos_hi, at)$y,
+          ylo = at,
+          yhi = at,
+          lw = inner
+        ))
       } else if (inner == "point") {
         for (vv in g$vals) {
           inner_pts[[length(inner_pts) + 1]] <- af(data.frame(
@@ -234,17 +239,6 @@ violinplot <- function(
     }
   }
   poly_df <- do.call(rbind, polys)
-
-  flip <- function(df, xcol, ycol) {
-    if (vert) {
-      df
-    } else {
-      tmp <- df[[xcol]]
-      df[[xcol]] <- df[[ycol]]
-      df[[ycol]] <- tmp
-      df
-    }
-  }
 
   pmap <- if (vert) {
     ggplot2::aes(x = .data$x, y = .data$y, group = .data$id)
@@ -262,13 +256,7 @@ violinplot <- function(
 
   # Inner box / quart / stick / point.
   if (length(inner_segs)) {
-    seg <- do.call(
-      rbind,
-      lapply(inner_segs, function(d) {
-        d$lwval <- d$lw[1]
-        d
-      })
-    )
+    seg <- do.call(rbind, inner_segs)
     for (kind in unique(seg$lw)) {
       sub <- seg[seg$lw == kind, ]
       thick <- switch(
@@ -282,14 +270,14 @@ violinplot <- function(
       seg_aes <- if (vert) {
         ggplot2::aes(
           x = .data$pos,
-          xend = .data$pos,
+          xend = .data$end,
           y = .data$ylo,
           yend = .data$yhi
         )
       } else {
         ggplot2::aes(
           y = .data$pos,
-          yend = .data$pos,
+          yend = .data$end,
           x = .data$ylo,
           xend = .data$yhi
         )
@@ -300,7 +288,7 @@ violinplot <- function(
           mapping = seg_aes,
           colour = if (kind == "stick") "white" else RB_BOX_LINECOLOR,
           linewidth = thick,
-          lineend = "round"
+          lineend = if (kind %in% c("quart", "stick")) "butt" else "round"
         )
     }
   }

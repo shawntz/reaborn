@@ -9,6 +9,9 @@
   original rows. For example, `pointplot(penguins, "island", "bill_depth_mm")
   + ggplot2::facet_wrap(~ (species == "Gentoo"))` pools all observations in
   each panel and category. `countplot()` normalizes percentages per panel.
+* `violinplot(inner = "quart")` and `violinplot(inner = "stick")` now draw
+  crossbars to the local violin edges in both orientations, including
+  dodged and split hue groups.
 
 # reaborn v1.0.2
 
