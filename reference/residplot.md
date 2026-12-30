@@ -1,7 +1,9 @@
 # Plot the residuals of a linear regression
 
 Port of `seaborn.residplot`. Returns a
-[reaborn_plot](https://reaborn.org/reference/reaborn_plot.md).
+[reaborn_plot](https://reaborn.org/reference/reaborn_plot.md). Manual
+ggplot2 facets recompute the residuals and optional smooth within each
+panel.
 
 ## Usage
 

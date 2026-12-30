@@ -95,7 +95,9 @@ histplot(
 
 - kde:
 
-  Overlay a KDE curve.
+  Overlay a KDE curve. When adding a manual ggplot2 facet, each panel
+  uses its own observations for the bars and curve. Bin edges remain
+  shared across panels.
 
 - kde_kws:
 

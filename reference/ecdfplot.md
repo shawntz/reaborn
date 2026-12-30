@@ -1,7 +1,8 @@
 # Plot an empirical cumulative distribution function
 
 Port of `seaborn.ecdfplot`. Returns a
-[reaborn_plot](https://reaborn.org/reference/reaborn_plot.md).
+[reaborn_plot](https://reaborn.org/reference/reaborn_plot.md). Manual
+ggplot2 facets recompute each curve within its panel.
 
 ## Usage
 

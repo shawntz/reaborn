@@ -67,7 +67,12 @@ violinplot(
 
 - inner:
 
-  `"box"`, `"quart"`, `"stick"`, `"point"`, or `NULL`.
+  `"box"`, `"quart"`, `"stick"`, `"point"`, or `NULL`. Quartile marks
+  cross the violin at the 25th, 50th and 75th percentiles. Sticks mark
+  individual observations. Both extend to the polygon edges interpolated
+  at that value, within the group's own half for split violins. Groups
+  with fewer than two distinct values have no estimable width and are
+  omitted. At least one group must have a density.
 
 - split:
 
@@ -130,4 +135,8 @@ tips <- load_dataset("tips")
 violinplot(data = tips, x = "day", y = "total_bill")
 
 violinplot(data = tips, x = "day", y = "total_bill", hue = "sex", split = TRUE)
+
+violinplot(tips, "day", "total_bill", inner = "quart")
+
+violinplot(tips, "total_bill", "day", inner = "stick")
 ```

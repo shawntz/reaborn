@@ -57,6 +57,8 @@ countplot(
 - stat:
 
   `"count"`, `"percent"`, `"proportion"`, or `"probability"`.
+  Percentages and proportions use all counted rows in each panel as
+  their denominator, across categories and hue groups.
 
 - width, gap:
 
@@ -83,11 +85,27 @@ countplot(
 
 A `reaborn_plot`.
 
+## Computed facets
+
+Adding
+[`ggplot2::facet_wrap()`](https://ggplot2.tidyverse.org/reference/facet_wrap.html)
+or
+[`ggplot2::facet_grid()`](https://ggplot2.tidyverse.org/reference/facet_grid.html)
+evaluates the formula or
+[`ggplot2::vars()`](https://ggplot2.tidyverse.org/reference/vars.html)
+expressions on the original data frame before grouping by panel,
+category and hue. Each expression must return one atomic value per
+observation. Missing facet values form a panel, as with an explicit
+column. Figure-level `row` and `col` instead omit those rows.
+
 ## Examples
 
 ``` r
 penguins <- load_dataset("penguins")
 countplot(data = penguins, x = "species", hue = "sex")
+
+countplot(penguins, "island", stat = "percent") +
+  ggplot2::facet_wrap(~ (species == "Gentoo"))
 
 
 # Horizontal bars by assigning the categorical variable to y.
