@@ -1,4 +1,4 @@
-# reaborn (development version)
+# reaborn v2.0.0
 
 * `pointplot()`, `barplot()`, `lineplot()` and their `catplot()` and `relplot()`
   kinds now use observation weights for means and percentile bootstrap
